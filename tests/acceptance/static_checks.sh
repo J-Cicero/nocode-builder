@@ -304,4 +304,90 @@ if check_exact_npm_versions "$TMP_DIR/bad_package.json" >/dev/null 2>&1; then
 fi
 echo "[static:exact_npm_versions_selftest] Versions ^/~ témoins détectées | PASS"
 
+# 10. Aucun "test-token" ni allow_origins=["*"] dans generator_engine.py + auto-tests
+check_generator_security() {
+  local target_file="$1"
+  "$VENV_PY" - "$target_file" <<'PY'
+import pathlib, re, sys
+txt = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+errors = []
+if "test-token" in txt:
+    errors.append("test-token détecté")
+if re.search(r'allow_origins\s*=\s*\[\s*["\']\*["\']\s*\]', txt):
+    errors.append("CORS allow_origins=['*'] détecté")
+if errors:
+    print("; ".join(errors))
+    sys.exit(1)
+PY
+}
+
+GEN_ENGINE="$ROOT_DIR/backend/svc-nocode-core/app/modules/generator/generator_engine.py"
+check_generator_security "$GEN_ENGINE"
+echo "[static:generator_security] 0 test-token et 0 allow_origins=['*'] dans generator_engine.py | PASS"
+
+printf 'x = "test-token"\n' > "$TMP_DIR/bad_gen_token.py"
+if check_generator_security "$TMP_DIR/bad_gen_token.py" >/dev/null 2>&1; then
+  echo "[static:generator_security_selftest_token] FAIL: test-token témoin non détecté"
+  exit 1
+fi
+printf 'allow_origins=["*"]\n' > "$TMP_DIR/bad_gen_cors.py"
+if check_generator_security "$TMP_DIR/bad_gen_cors.py" >/dev/null 2>&1; then
+  echo "[static:generator_security_selftest_cors] FAIL: CORS * témoin non détecté"
+  exit 1
+fi
+echo "[static:generator_security_selftest] test-token et CORS * témoins détectés | PASS"
+
+# 11. safe_identifier est le seul chemin d'écriture des noms dans la génération backend + auto-test
+check_safe_identifier_only() {
+  local target_file="$1"
+  "$VENV_PY" - "$target_file" <<'PY'
+import ast, pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+tree = ast.parse(src)
+target_methods = {"_generate_models", "_generate_schemas", "_generate_routes", "_generate_main"}
+found_methods = set()
+violations = []
+
+for node in ast.walk(tree):
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in target_methods:
+        found_methods.add(node.name)
+        uses_safe_id = False
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "safe_identifier":
+                uses_safe_id = True
+            if isinstance(sub, ast.JoinedStr):
+                for val in sub.values:
+                    if isinstance(val, ast.FormattedValue):
+                        seg = ast.get_source_segment(src, val.value) or ""
+                        if "table.name" in seg or "field.name" in seg:
+                            violations.append(f"{node.name}:{val.lineno} interpolation directe '{seg}' sans safe_identifier")
+        if not uses_safe_id:
+            violations.append(f"{node.name} n'appelle pas safe_identifier")
+
+missing = target_methods - found_methods
+if missing:
+    violations.append(f"méthodes manquantes: {sorted(missing)}")
+if violations:
+    for v in violations:
+        print("SAFE_IDENTIFIER VIOLATION:", v)
+    sys.exit(1)
+PY
+}
+
+check_safe_identifier_only "$GEN_ENGINE"
+echo "[static:safe_identifier_only] safe_identifier est le seul chemin d'écriture des noms backend | PASS"
+
+cat > "$TMP_DIR/bad_gen_names.py" <<'EOF'
+class G:
+    def _generate_models(self, table): return f"class {table.name}: pass"
+    def _generate_schemas(self, table): return safe_identifier(table.name, "table")
+    def _generate_routes(self, table): return safe_identifier(table.name, "table")
+    def _generate_main(self, table): return safe_identifier(table.name, "table")
+EOF
+if check_safe_identifier_only "$TMP_DIR/bad_gen_names.py" >/dev/null 2>&1; then
+  echo "[static:safe_identifier_selftest] FAIL: interpolation directe table.name non détectée"
+  exit 1
+fi
+echo "[static:safe_identifier_selftest] Interpolation directe table.name témoin détectée | PASS"
+
 echo "=== RESULTAT STATIC_CHECKS: 100% PASS ==="

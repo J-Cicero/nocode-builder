@@ -115,3 +115,18 @@ Les points suivants ont été constatés lors de l'audit et consignés ici **san
   - `FieldType.DATETIME` (`"datetime"`) est absent de `GeneratorEngine.TYPE_MAP` (`backend/svc-nocode-core/app/modules/generator/generator_engine.py:21-29`) et retombe sur `("String", "str")` dans le backend généré (à traiter au Lot 6/7).
   - Aucun type `uuid` ou `reference` n'existe dans `FieldType` (`backend/svc-nocode-core/app/modules/schema/models.py:10-18`) ; les clés étrangères de templates utilisent `number` (mappé vers `Float`/`float`).
   - `preview_renderer.py` présente des écarts documentés dans `docs/section-config.md` (`text-section`, sections mobiles non gérées, `navbar.links` supposé uniquement objet).
+
+## Lot 6 — Backend exporté sécurisé et fonctionnel
+
+- **Modèle de données de l'application exportée (mono-organisation)** : tous les utilisateurs authentifiés de l'application exportée partagent les mêmes données métiers (pas d'isolation par `owner_id` au sein de l'app exportée). La table d'authentification est nommée `app_auth_users` afin d'éviter toute collision avec les tables métier du projet.
+- **Décision sur `FieldType` (Partie 0.4 & 2.7)** : `FieldType` dans `backend/svc-nocode-core/app/modules/schema/models.py` est stocké comme un `ENUM` PostgreSQL natif (`Column(Enum(FieldType))`). Conformément à la règle 2.7, `FieldType` n'a pas été modifié : `GeneratorEngine` typage automatiquement en `UUID(as_uuid=True)` + `ForeignKey(..., ondelete="RESTRICT")` toute colonne cible d'une relation (`many_to_one` ou `one_to_many`), quel que soit son `FieldType` déclaré.
+- **Versions pip exactes retenues dans `backend/requirements.txt` exporté** (vérifiées via l'API JSON PyPI le 2026-11-26, toutes publiées depuis au moins 14 jours) :
+  - `fastapi==0.162.5` (publiée le `2026-11-11T22:29:51Z`)
+  - `uvicorn==0.54.0` (publiée le `2026-09-25T06:52:35Z`)
+  - `sqlalchemy==2.0.57` (publiée le `2026-11-04T00:58:47Z`)
+  - `psycopg2-binary==2.9.13` (publiée le `2026-09-09T23:54:05Z`)
+  - `pydantic==2.14.3` (publiée le `2026-11-05T09:17:02Z`)
+  - `pydantic-settings==2.16.2` (publiée le `2026-10-28T11:14:26Z`)
+  - `email-validator==2.3.0` (publiée le `2025-08-26T13:09:05Z`)
+  - `PyJWT==2.15.1` (publiée le `2026-09-28T18:40:41Z`)
+  - `bcrypt==5.0.0` (publiée le `2025-09-25T19:49:05Z`)
