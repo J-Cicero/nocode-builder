@@ -561,9 +561,9 @@ def main() -> int:
             c, _, b = http_req("POST", f"{gw}/api/nocode/api/projects/", {"name": f"BadName {cname} {run_id}"}, plat_hdr)
             assert c in (200, 201)
             bpid = json.loads(b)["tracking_id"]
-            c, _, b = http_req("GET", f"{gw}/api/nocode/api/schema/{bpid}", headers=plat_hdr)
-            assert c == 200
-            c, _, b = http_req("POST", f"{gw}/api/nocode/api/schema/{bpid}/tables", {"name": tname, "display_name": tname}, plat_hdr)
+            c, _, b = http_req("GET", f"{gw}/api/nocode/api/schema/projects/{bpid}", headers=plat_hdr)
+            assert c == 200, f"get schema {cname} failed: {c} {b}"
+            c, _, b = http_req("POST", f"{gw}/api/nocode/api/schema/projects/{bpid}/tables", {"name": tname, "display_name": tname}, plat_hdr)
             assert c in (200, 201), f"create table {cname} failed: {c} {b}"
             btid = json.loads(b)["tracking_id"]
             for fn in fnames:
