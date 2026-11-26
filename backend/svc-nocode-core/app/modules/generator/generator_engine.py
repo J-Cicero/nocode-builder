@@ -1,4 +1,5 @@
 import json
+import keyword
 import os
 from pathlib import Path
 import re
@@ -33,6 +34,81 @@ SUPPORTED_WEB_SECTIONS = frozenset(
     }
 )
 
+_IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_MAX_IDENTIFIER_LEN = 63
+
+_PYTHON_RESERVED = frozenset(
+    set(keyword.kwlist)
+    | set(getattr(keyword, "softkwlist", []))
+    | {"true", "false", "none", "self", "cls", "object", "type", "list", "dict", "set", "str", "int", "float", "bool"}
+)
+
+_SQL_RESERVED = frozenset(
+    {
+        "all", "alter", "and", "any", "as", "asc", "between", "by", "case", "check",
+        "column", "constraint", "create", "cross", "database", "default", "delete",
+        "desc", "distinct", "drop", "else", "end", "exists", "false", "foreign",
+        "from", "full", "grant", "group", "having", "in", "index", "inner", "insert",
+        "into", "is", "join", "key", "left", "like", "limit", "not", "null", "offset",
+        "on", "or", "order", "outer", "primary", "public", "references", "revoke",
+        "right", "schema", "select", "set", "table", "then", "trigger", "true",
+        "union", "unique", "update", "user", "values", "view", "when", "where",
+    }
+)
+
+_API_RESERVED = frozenset(
+    {
+        "auth",
+        "users",
+        "health",
+        "docs",
+        "openapi",
+        "config",
+        "me",
+        "app_auth_users",
+    }
+)
+
+_FIELD_SYSTEM_RESERVED = frozenset({"id", "created_at", "updated_at"})
+_ALL_RESERVED = _PYTHON_RESERVED | _SQL_RESERVED | _API_RESERVED
+
+
+class ExportInvalidNamesError(Exception):
+    """Levée avant toute écriture disque lorsque des noms de tables/champs sont invalides."""
+
+    def __init__(self, errors: list[str]):
+        self.errors = list(errors)
+        super().__init__("; ".join(self.errors))
+
+
+def safe_identifier(name: str, kind: str) -> str:
+    """Valide et retourne un identifiant sûr pour le code Python/SQL généré.
+
+    kind doit valoir 'table', 'field', 'class' ou 'file'.
+    Lève ValueError avec un message explicite si le nom est invalide.
+    """
+    if kind not in {"table", "field", "class", "file"}:
+        raise ValueError(f"Type d'identifiant inconnu : {kind!r}")
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"Nom de {kind} vide ou invalide : {name!r}")
+    if len(name) > _MAX_IDENTIFIER_LEN:
+        raise ValueError(
+            f"Nom de {kind} '{name}' trop long ({len(name)} caractères, maximum {_MAX_IDENTIFIER_LEN})"
+        )
+    if not _IDENTIFIER_RE.match(name):
+        raise ValueError(
+            f"Nom de {kind} '{name}' invalide : doit respecter ^[a-z][a-z0-9_]*$"
+        )
+    if name in _ALL_RESERVED:
+        raise ValueError(f"Nom de {kind} '{name}' réservé (Python/SQL/API)")
+    if kind == "field" and name in _FIELD_SYSTEM_RESERVED:
+        raise ValueError(
+            f"Nom de champ '{name}' interdit (réservé aux colonnes système id/created_at/updated_at)"
+        )
+    if kind == "class":
+        return "".join(part.capitalize() for part in name.split("_") if part)
+    return name
+
 
 class GeneratorEngine:
     """Moteur de génération du code backend et frontend"""
@@ -40,11 +116,12 @@ class GeneratorEngine:
     TYPE_MAP = {
         "text": ("String", "str"),
         "number": ("Float", "float"),
-        "date": ("DateTime", "datetime"),
+        "date": ("Date", "date"),
+        "datetime": ("DateTime", "datetime"),
         "email": ("String", "str"),
         "url": ("String", "str"),
         "boolean": ("Boolean", "bool"),
-        "json": ("JSON", "dict"),
+        "json": ("JSON", "Any"),
     }
 
     def __init__(self, db: AsyncSession, project_id: UUID):
@@ -57,33 +134,108 @@ class GeneratorEngine:
         self.wf_repo = WorkflowRepository(db)
         self.warnings: list[str] = []
 
+    async def _validate_schema_names(self, tables: list) -> dict[UUID, list]:
+        """Valide tous les noms de tables/champs avant d'écrire quoi que ce soit."""
+        errors: list[str] = []
+        fields_by_table: dict[UUID, list] = {}
+        seen_tables: dict[str, str] = {}
+
+        for table in tables:
+            raw_tname = table.name if isinstance(table.name, str) else str(table.name)
+            norm_tname = raw_tname.strip().lower()
+            if norm_tname in seen_tables:
+                errors.append(
+                    f"Collision de nom de table après normalisation : '{raw_tname}' et '{seen_tables[norm_tname]}'"
+                )
+            else:
+                seen_tables[norm_tname] = raw_tname
+
+            try:
+                safe_identifier(raw_tname, "table")
+            except ValueError as exc:
+                errors.append(f"Table '{raw_tname}': {exc}")
+
+            fields = await self.field_repo.get_all_by_table(table.tracking_id)
+            fields_by_table[table.tracking_id] = fields
+            if not fields:
+                errors.append(f"Table '{raw_tname}': aucun champ défini")
+                continue
+
+            seen_fields: dict[str, str] = {}
+            for field in fields:
+                raw_fname = field.name if isinstance(field.name, str) else str(field.name)
+                norm_fname = raw_fname.strip().lower()
+                if norm_fname in seen_fields:
+                    errors.append(
+                        f"Table '{raw_tname}': collision de nom de champ entre '{raw_fname}' et '{seen_fields[norm_fname]}'"
+                    )
+                else:
+                    seen_fields[norm_fname] = raw_fname
+
+                try:
+                    safe_identifier(raw_fname, "field")
+                except ValueError as exc:
+                    errors.append(f"Table '{raw_tname}', champ '{raw_fname}': {exc}")
+
+        if errors:
+            raise ExportInvalidNamesError(errors)
+
+        return fields_by_table
+
+    @staticmethod
+    def _build_fk_map(tables: list, relations: list) -> dict[tuple[str, str], tuple[str, str]]:
+        """Construit {(table_enfant, col_fk): (table_parent, col_parent)} depuis les relations."""
+        table_by_id = {t.tracking_id: safe_identifier(t.name, "table") for t in tables}
+        fk_map: dict[tuple[str, str], tuple[str, str]] = {}
+        for rel in relations:
+            src_tbl = table_by_id.get(rel.source_table_id)
+            tgt_tbl = table_by_id.get(rel.target_table_id)
+            if not src_tbl or not tgt_tbl:
+                continue
+            rel_type = rel.type.value if hasattr(rel.type, "value") else str(rel.type)
+            src_key = (rel.source_key or "id").strip()
+            tgt_key = (rel.target_key or "id").strip()
+            if rel_type == "many_to_one":
+                fk_col = safe_identifier(src_key, "field")
+                parent_col = "id" if tgt_key == "id" else safe_identifier(tgt_key, "field")
+                fk_map[(src_tbl, fk_col)] = (tgt_tbl, parent_col)
+            elif rel_type == "one_to_many":
+                fk_col = safe_identifier(tgt_key, "field")
+                parent_col = "id" if src_key == "id" else safe_identifier(src_key, "field")
+                fk_map[(tgt_tbl, fk_col)] = (src_tbl, parent_col)
+        return fk_map
+
     async def generate(self) -> str:
         """Génère le backend + frontend et retourne le chemin du ZIP"""
         self.warnings = []
+
+        # Récupère et valide le schéma AVANT de créer le répertoire temporaire
+        schemas = await self.schema_repo.get_by_project_id(self.project_id)
+        if not schemas:
+            raise Exception("Aucun schéma trouvé")
+
+        schema = schemas[0] if isinstance(schemas, list) else schemas
+        tables = await self.table_repo.get_all_by_schema(schema.tracking_id)
+        fields_by_table = await self._validate_schema_names(tables)
+        relations = await self.rel_repo.get_all_by_schema(schema.tracking_id)
+        fk_map = self._build_fk_map(tables, relations)
+
         temp_dir = tempfile.mkdtemp()
-        
+
         try:
-            # Récupère le schéma
-            schemas = await self.schema_repo.get_by_project_id(self.project_id)
-            if not schemas:
-                raise Exception("Aucun schéma trouvé")
-
-            schema = schemas[0] if isinstance(schemas, list) else schemas
-            tables = await self.table_repo.get_all_by_schema(schema.tracking_id)
-            workflows = await self.wf_repo.get_active_by_project(self.project_id)
-
             # Génère la structure backend
             backend_dir = f"{temp_dir}/backend"
             self._create_backend_structure(backend_dir)
             await self._generate_core(backend_dir)
             await self._generate_database(backend_dir)
             await self._generate_auth(backend_dir)
-            await self._generate_models(backend_dir, tables)
-            await self._generate_schemas(backend_dir, tables)
+            await self._generate_models(backend_dir, tables, fields_by_table, fk_map)
+            await self._generate_schemas(backend_dir, tables, fields_by_table, fk_map)
             await self._generate_routes(backend_dir, tables)
             await self._generate_main(backend_dir, tables)
             self._generate_env(backend_dir)
             self._generate_dockerfile(backend_dir)
+            self._generate_dockerignore(backend_dir)
             self._generate_requirements(backend_dir)
 
             # Génère le frontend
@@ -111,9 +263,9 @@ class GeneratorEngine:
             self._write_file(f"{base}/{folder}/__init__.py", "")
 
     def _write_file(self, path: str, content: str):
-        """Écrit du contenu dans un fichier"""
+        """Écrit du contenu UTF-8 dans un fichier"""
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(content)
 
     # ─────────────────────────────────────────────────
@@ -121,75 +273,197 @@ class GeneratorEngine:
     # ─────────────────────────────────────────────────
 
     async def _generate_core(self, base: str):
-        config = '''from pydantic_settings import BaseSettings
+        config = '''from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
-    APP_NAME: str = "Application Générée"
-    DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/app_db"
-    SECRET_KEY: str = "votre-clé-secrète-ici"
-    ACCESS_TOKEN_EXPIRE_HOURS: int = 24
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    class Config:
-        env_file = ".env"
+    DATABASE_URL: str
+    SECRET_KEY: str
+    ACCESS_TOKEN_MINUTES: int = 60
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def validate_database_url(cls, value: str) -> str:
+        if not value or not value.strip():
+            raise ValueError("DATABASE_URL est obligatoire et ne peut pas être vide.")
+        return value.strip()
+
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def validate_secret_key(cls, value: str) -> str:
+        if not value or len(value.strip()) < 32:
+            raise ValueError("SECRET_KEY est obligatoire et doit contenir au moins 32 caractères.")
+        return value.strip()
+
+    @field_validator("ACCESS_TOKEN_MINUTES")
+    @classmethod
+    def validate_token_minutes(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("ACCESS_TOKEN_MINUTES doit être >= 1.")
+        return value
+
+    def get_cors_origins(self) -> list[str]:
+        origins = [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        if any(o == "*" for o in origins):
+            raise ValueError("CORS_ORIGINS ne peut pas contenir de wildcard avec allow_credentials=True.")
+        return origins
+
 
 settings = Settings()
 '''
         self._write_file(f"{base}/core/config.py", config)
 
-        security = '''from jose import JWTError, jwt
-from passlib.context import CryptContext
-from datetime import datetime, timedelta
-from fastapi import Depends, HTTPException
-from fastapi.security import OAuth2PasswordBearer
-from core.config import settings
+        security = '''from datetime import datetime, timedelta, timezone
+from uuid import UUID
+import bcrypt
+import jwt
+from jwt import InvalidTokenError
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
 
-pwd_context = CryptContext(schemes=["bcrypt"])
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+from core.config import settings
+from database import get_db
+from auth.models import User
+
+_ALGORITHM = "HS256"
+_http_bearer = HTTPBearer(auto_error=False)
+_DUMMY_PASSWORD_HASH = bcrypt.hashpw(
+    b"dummy-password-for-timing-equalization",
+    bcrypt.gensalt(),
+).decode("ascii")
+
 
 def hash_password(password: str) -> str:
-    return pwd_context.hash(password)
+    raw = password.encode("utf-8")
+    if len(raw) > 72:
+        raise ValueError("Le mot de passe ne peut pas dépasser 72 octets UTF-8.")
+    return bcrypt.hashpw(raw, bcrypt.gensalt()).decode("ascii")
 
-def verify_password(password: str, hash: str) -> bool:
-    return pwd_context.verify(password, hash)
 
-def create_token(data: dict) -> str:
-    expire = datetime.utcnow() + timedelta(
-        hours=settings.ACCESS_TOKEN_EXPIRE_HOURS
-    )
-    data.update({"exp": expire})
-    return jwt.encode(
-        data,
-        settings.SECRET_KEY,
-        algorithm="HS256"
-    )
+def verify_password(password: str, hashed: str) -> bool:
+    raw = password.encode("utf-8")
+    if len(raw) > 72:
+        bcrypt.checkpw(b"invalid-length-dummy", _DUMMY_PASSWORD_HASH.encode("ascii"))
+        return False
+    try:
+        return bcrypt.checkpw(raw, hashed.encode("ascii"))
+    except ValueError:
+        return False
 
-def get_current_user(token: str = Depends(oauth2_scheme)):
-    if token == "test-token":
-        return "00000000-0000-0000-0000-000000000000"
+
+def verify_dummy_password(password: str) -> None:
+    """Exécute un hachage bcrypt factice pour égaliser le temps en cas d'email inconnu."""
+    raw = password.encode("utf-8")[:72]
+    bcrypt.checkpw(raw, _DUMMY_PASSWORD_HASH.encode("ascii"))
+
+
+def create_access_token(user_id: str) -> tuple[str, int]:
+    expires_seconds = settings.ACCESS_TOKEN_MINUTES * 60
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user_id),
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(seconds=expires_seconds)).timestamp()),
+    }
+    token = jwt.encode(payload, settings.SECRET_KEY, algorithm=_ALGORITHM)
+    return token, expires_seconds
+
+
+def decode_access_token(token: str) -> UUID:
+    try:
+        header = jwt.get_unverified_header(token)
+    except InvalidTokenError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Jeton invalide")
+
+    if header.get("alg") != _ALGORITHM:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Algorithme JWT non autorisé")
+
     try:
         payload = jwt.decode(
             token,
             settings.SECRET_KEY,
-            algorithms=["HS256"]
+            algorithms=[_ALGORITHM],
+            options={"require": ["sub", "exp"]},
         )
-        user_id = payload.get("sub")
-        if not user_id:
-            raise HTTPException(401)
-        return user_id
-    except JWTError:
-        raise HTTPException(401)
+        sub = payload.get("sub")
+        if not sub:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Jeton invalide")
+        return UUID(str(sub))
+    except (InvalidTokenError, ValueError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Jeton invalide ou expiré")
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_http_bearer),
+    db: Session = Depends(get_db),
+) -> User:
+    if credentials is None or (credentials.scheme or "").lower() != "bearer" or not credentials.credentials:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentification requise")
+
+    user_id = decode_access_token(credentials.credentials)
+    user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Utilisateur introuvable ou inactif")
+    return user
 '''
         self._write_file(f"{base}/core/security.py", security)
 
+        errors_py = '''from uuid import UUID
+from fastapi import HTTPException, status
+
+
+class HasChildrenError(Exception):
+    """Levée lors de la tentative de suppression d'un parent ayant des enfants liés."""
+
+    def __init__(self, detail: str = "Impossible de supprimer : des enregistrements liés existent"):
+        self.detail = detail
+        super().__init__(detail)
+
+
+def parse_uuid_or_404(raw_id: str) -> UUID:
+    try:
+        return UUID(raw_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ressource introuvable")
+'''
+        self._write_file(f"{base}/core/errors.py", errors_py)
+
     async def _generate_database(self, base: str):
-        database = '''from sqlalchemy import create_engine
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
+        database = '''import logging
+import time
+from sqlalchemy import create_engine
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import declarative_base, sessionmaker
+
 from core.config import settings
 
-engine = create_engine(settings.DATABASE_URL)
+logger = logging.getLogger(__name__)
+
+engine = create_engine(settings.DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+def init_db(max_wait_seconds: int = 30) -> None:
+    deadline = time.monotonic() + max_wait_seconds
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            Base.metadata.create_all(bind=engine)
+            return
+        except OperationalError as exc:
+            if time.monotonic() >= deadline:
+                logger.error("Impossible de joindre la base après %ss (%s)", max_wait_seconds, type(exc).__name__)
+                raise
+            logger.warning("Base indisponible (tentative %s), nouvelle tentative dans 1s...", attempt)
+            time.sleep(1.0)
+
 
 def get_db():
     db = SessionLocal()
@@ -201,197 +475,406 @@ def get_db():
         self._write_file(f"{base}/database.py", database)
 
     async def _generate_auth(self, base: str):
-        models = '''from sqlalchemy import Column, String, Boolean, DateTime
-from sqlalchemy.dialects.postgresql import UUID
-from database import Base
-from datetime import datetime
+        models = '''from datetime import datetime
 import uuid
+from sqlalchemy import Boolean, Column, DateTime, String
+from sqlalchemy.dialects.postgresql import UUID
+
+from database import Base
+
 
 class User(Base):
-    __tablename__ = "users"
+    __tablename__ = "app_auth_users"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    name = Column(String(200), nullable=False)
-    email = Column(String(200), unique=True, nullable=False)
-    password = Column(String(255), nullable=False)
-    is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    email = Column(String(255), unique=True, index=True, nullable=False)
+    password_hash = Column(String(255), nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 '''
         self._write_file(f"{base}/auth/models.py", models)
 
-        schemas = '''from pydantic import BaseModel, EmailStr
-from uuid import UUID
+        schemas = '''from uuid import UUID
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+
 
 class RegisterRequest(BaseModel):
-    name: str
+    model_config = ConfigDict(extra="forbid")
+
     email: EmailStr
     password: str
 
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if len(value) < 8:
+            raise ValueError("Le mot de passe doit contenir au moins 8 caractères.")
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Le mot de passe ne doit pas dépasser 72 octets UTF-8.")
+        return value
+
+
 class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     email: EmailStr
     password: str
+
+    @field_validator("password")
+    @classmethod
+    def validate_non_empty(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Le mot de passe est obligatoire.")
+        return value
+
 
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    expires_in: int
+
 
 class UserResponse(BaseModel):
-    id: UUID
-    name: str
-    email: str
-    is_active: bool
+    model_config = ConfigDict(from_attributes=True)
 
-    class Config:
-        from_attributes = True
+    id: UUID
+    email: str
 '''
         self._write_file(f"{base}/auth/schemas.py", schemas)
 
-        service = '''from fastapi import HTTPException
+        service = '''from fastapi import HTTPException, status
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
 from auth.models import User
-from auth.schemas import RegisterRequest, LoginRequest
-from core.security import hash_password, verify_password, create_token
+from auth.schemas import LoginRequest, RegisterRequest
+from core.security import (
+    create_access_token,
+    hash_password,
+    verify_dummy_password,
+    verify_password,
+)
+
 
 class AuthService:
     def __init__(self, db: Session):
         self.db = db
 
-    async def register(self, data: RegisterRequest):
-        exists = self.db.query(User).filter(User.email == data.email).first()
-        if exists:
-            raise HTTPException(400, "Email déjà utilisé")
-        
+    def register(self, data: RegisterRequest) -> User:
+        normalized_email = str(data.email).strip().lower()
+        exists = (
+            self.db.query(User)
+            .filter(func.lower(User.email) == normalized_email)
+            .first()
+        )
+        if exists is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cet email est déjà utilisé",
+            )
+
         user = User(
-            name=data.name,
-            email=data.email,
-            password=hash_password(data.password)
+            email=normalized_email,
+            password_hash=hash_password(data.password),
         )
         self.db.add(user)
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError:
+            self.db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cet email est déjà utilisé",
+            )
         self.db.refresh(user)
         return user
 
-    async def login(self, data: LoginRequest):
-        user = self.db.query(User).filter(User.email == data.email).first()
-        if not user or not verify_password(data.password, user.password):
-            raise HTTPException(401, "Identifiants incorrects")
-        
-        token = create_token({"sub": str(user.id)})
-        return {"access_token": token, "token_type": "bearer"}
+    def login(self, data: LoginRequest) -> dict:
+        normalized_email = str(data.email).strip().lower()
+        user = (
+            self.db.query(User)
+            .filter(func.lower(User.email) == normalized_email, User.is_active.is_(True))
+            .first()
+        )
+        if user is None:
+            verify_dummy_password(data.password)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Identifiants invalides",
+            )
+
+        if not verify_password(data.password, user.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Identifiants invalides",
+            )
+
+        token, expires_in = create_access_token(str(user.id))
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "expires_in": expires_in,
+        }
 '''
         self._write_file(f"{base}/auth/service.py", service)
 
-        router = '''from fastapi import APIRouter, Depends
+        router = '''"""Routes d'authentification de l'application exportée.
+
+Note d'architecture : tous les utilisateurs authentifiés de l'application
+partagent les mêmes données (modèle mono-organisation).
+"""
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
-from database import get_db
+
+from auth.models import User
+from auth.schemas import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 from auth.service import AuthService
-from auth.schemas import RegisterRequest, LoginRequest, TokenResponse, UserResponse
+from core.security import get_current_user
+from database import get_db
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
-@router.post("/register", response_model=UserResponse)
-async def register(data: RegisterRequest, db: Session = Depends(get_db)):
-    return await AuthService(db).register(data)
+
+@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def register(data: RegisterRequest, db: Session = Depends(get_db)):
+    return AuthService(db).register(data)
+
 
 @router.post("/login", response_model=TokenResponse)
-async def login(data: LoginRequest, db: Session = Depends(get_db)):
-    return await AuthService(db).login(data)
+def login(data: LoginRequest, db: Session = Depends(get_db)):
+    return AuthService(db).login(data)
+
+
+@router.get("/me", response_model=UserResponse)
+def me(current_user: User = Depends(get_current_user)):
+    return current_user
 '''
         self._write_file(f"{base}/auth/router.py", router)
 
-    async def _generate_models(self, base: str, tables):
+    async def _generate_models(self, base: str, tables, fields_by_table: dict, fk_map: dict):
         for table in tables:
-            fields = await self.field_repo.get_all_by_table(table.tracking_id)
-            class_name = self._capitalize(table.name)
+            tname = safe_identifier(table.name, "table")
+            class_name = safe_identifier(table.name, "class")
+            file_stem = safe_identifier(table.name, "file")
+            fields = fields_by_table[table.tracking_id]
 
             lines = [
-                "from sqlalchemy import Column, String, Float, Boolean, DateTime, ForeignKey, JSON",
+                "from datetime import datetime",
+                "import uuid",
+                "from sqlalchemy import Boolean, Column, Date, DateTime, Float, ForeignKey, JSON, String",
                 "from sqlalchemy.dialects.postgresql import UUID",
                 "from database import Base",
-                "from datetime import datetime",
-                "import uuid\n\n",
+                "",
+                "",
                 f"class {class_name}(Base):",
-                f'    __tablename__ = "{table.name}"\n',
+                f'    __tablename__ = "{tname}"',
+                "",
                 "    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)",
-                "    created_at = Column(DateTime, default=datetime.utcnow)",
-                "    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)",
+                "    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)",
+                "    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)",
             ]
 
             for field in fields:
-                sql_type = self.TYPE_MAP.get(field.type, ("String", "str"))[0]
+                fname = safe_identifier(field.name, "field")
                 nullable = "False" if field.required else "True"
-                lines.append(f"    {field.name} = Column({sql_type}, nullable={nullable})")
+                unique_arg = ", unique=True" if getattr(field, "unique", False) else ""
+                fk_target = fk_map.get((tname, fname))
+                if fk_target is not None:
+                    parent_tbl, parent_col = fk_target
+                    lines.append(
+                        f'    {fname} = Column(UUID(as_uuid=True), ForeignKey("{parent_tbl}.{parent_col}", ondelete="RESTRICT"), nullable={nullable}{unique_arg})'
+                    )
+                else:
+                    ftype = field.type.value if hasattr(field.type, "value") else str(field.type)
+                    sql_type = self.TYPE_MAP.get(ftype, ("String", "str"))[0]
+                    lines.append(f"    {fname} = Column({sql_type}, nullable={nullable}{unique_arg})")
 
-            self._write_file(f"{base}/models/{table.name}.py", "\n".join(lines))
+            self._write_file(f"{base}/models/{file_stem}.py", "\n".join(lines) + "\n")
 
-    async def _generate_schemas(self, base: str, tables):
+    async def _generate_schemas(self, base: str, tables, fields_by_table: dict, fk_map: dict):
         for table in tables:
-            fields = await self.field_repo.get_all_by_table(table.tracking_id)
-            class_name = self._capitalize(table.name)
+            tname = safe_identifier(table.name, "table")
+            class_name = safe_identifier(table.name, "class")
+            file_stem = safe_identifier(table.name, "file")
+            fields = fields_by_table[table.tracking_id]
 
             lines = [
-                "from pydantic import BaseModel",
+                "from datetime import date, datetime",
+                "from typing import Any, Optional",
                 "from uuid import UUID",
-                "from datetime import datetime",
-                "from typing import Optional, Any\n\n",
+                "from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator",
+                "",
+                "",
                 f"class {class_name}Create(BaseModel):",
+                '    model_config = ConfigDict(extra="forbid")',
+                "",
             ]
 
-            for field in fields:
-                py_type = self.TYPE_MAP.get(field.type, ("String", "str"))[1]
-                if py_type == "dict":
-                    py_type = "Any"
-                if field.required:
-                    lines.append(f"    {field.name}: {py_type}")
-                else:
-                    lines.append(f"    {field.name}: Optional[{py_type}] = None")
+            number_fields: list[str] = []
+            required_fields: list[str] = []
 
-            lines += [f"\n\nclass {class_name}Update(BaseModel):"]
             for field in fields:
-                py_type = self.TYPE_MAP.get(field.type, ("String", "str"))[1]
-                if py_type == "dict":
-                    py_type = "Any"
-                lines.append(f"    {field.name}: Optional[{py_type}] = None")
+                fname = safe_identifier(field.name, "field")
+                ftype = field.type.value if hasattr(field.type, "value") else str(field.type)
+                is_fk = (tname, fname) in fk_map
+                if field.required:
+                    required_fields.append(fname)
+                if not is_fk and ftype == "number":
+                    number_fields.append(fname)
+
+                if is_fk:
+                    ann = "UUID" if field.required else "Optional[UUID] = None"
+                elif ftype in ("text", "url"):
+                    ann = "str = Field(..., max_length=10000)" if field.required else "Optional[str] = Field(default=None, max_length=10000)"
+                elif ftype == "email":
+                    ann = "EmailStr" if field.required else "Optional[EmailStr] = None"
+                elif ftype == "number":
+                    ann = "float = Field(..., allow_inf_nan=False)" if field.required else "Optional[float] = Field(default=None, allow_inf_nan=False)"
+                elif ftype == "boolean":
+                    ann = "bool" if field.required else "Optional[bool] = None"
+                elif ftype == "date":
+                    ann = "date" if field.required else "Optional[date] = None"
+                elif ftype == "datetime":
+                    ann = "datetime" if field.required else "Optional[datetime] = None"
+                elif ftype == "json":
+                    ann = "Any" if field.required else "Optional[Any] = None"
+                else:
+                    ann = "str = Field(..., max_length=10000)" if field.required else "Optional[str] = Field(default=None, max_length=10000)"
+                lines.append(f"    {fname}: {ann}")
+
+            if number_fields:
+                args_str = ", ".join(f'"{nf}"' for nf in number_fields)
+                lines += [
+                    "",
+                    f'    @field_validator({args_str}, mode="before")',
+                    "    @classmethod",
+                    "    def reject_bool_for_number(cls, value):",
+                    "        if isinstance(value, bool):",
+                    '            raise ValueError("Un nombre fini est attendu")',
+                    "        return value",
+                ]
 
             lines += [
-                f"\n\nclass {class_name}Response(BaseModel):",
+                "",
+                "",
+                f"class {class_name}Update(BaseModel):",
+                '    model_config = ConfigDict(extra="forbid")',
+                "",
+            ]
+            for field in fields:
+                fname = safe_identifier(field.name, "field")
+                ftype = field.type.value if hasattr(field.type, "value") else str(field.type)
+                is_fk = (tname, fname) in fk_map
+                if is_fk:
+                    ann = "Optional[UUID] = None"
+                elif ftype in ("text", "url"):
+                    ann = "Optional[str] = Field(default=None, max_length=10000)"
+                elif ftype == "email":
+                    ann = "Optional[EmailStr] = None"
+                elif ftype == "number":
+                    ann = "Optional[float] = Field(default=None, allow_inf_nan=False)"
+                elif ftype == "boolean":
+                    ann = "Optional[bool] = None"
+                elif ftype == "date":
+                    ann = "Optional[date] = None"
+                elif ftype == "datetime":
+                    ann = "Optional[datetime] = None"
+                elif ftype == "json":
+                    ann = "Optional[Any] = None"
+                else:
+                    ann = "Optional[str] = Field(default=None, max_length=10000)"
+                lines.append(f"    {fname}: {ann}")
+
+            if number_fields:
+                args_str = ", ".join(f'"{nf}"' for nf in number_fields)
+                lines += [
+                    "",
+                    f'    @field_validator({args_str}, mode="before")',
+                    "    @classmethod",
+                    "    def reject_bool_for_number(cls, value):",
+                    "        if isinstance(value, bool):",
+                    '            raise ValueError("Un nombre fini est attendu")',
+                    "        return value",
+                ]
+
+            if required_fields:
+                req_tuple = ", ".join(f'"{rf}"' for rf in required_fields)
+                lines += [
+                    "",
+                    '    @model_validator(mode="after")',
+                    "    def reject_null_on_required(self):",
+                    f"        for fname in ({req_tuple},):",
+                    "            if fname in self.model_fields_set and getattr(self, fname) is None:",
+                    '                raise ValueError(f"Le champ obligatoire {fname} ne peut pas être null")',
+                    "        return self",
+                ]
+
+            lines += [
+                "",
+                "",
+                f"class {class_name}Response(BaseModel):",
+                "    model_config = ConfigDict(from_attributes=True)",
+                "",
                 "    id: UUID",
                 "    created_at: datetime",
                 "    updated_at: datetime",
             ]
             for field in fields:
-                py_type = self.TYPE_MAP.get(field.type, ("String", "str"))[1]
-                if py_type == "dict":
-                    py_type = "Any"
-                lines.append(f"    {field.name}: Optional[{py_type}] = None")
+                fname = safe_identifier(field.name, "field")
+                ftype = field.type.value if hasattr(field.type, "value") else str(field.type)
+                is_fk = (tname, fname) in fk_map
+                if is_fk:
+                    py_type = "UUID"
+                else:
+                    py_type = self.TYPE_MAP.get(ftype, ("String", "str"))[1]
+                lines.append(f"    {fname}: Optional[{py_type}] = None")
 
             lines += [
-                "\n    class Config:",
-                "        from_attributes = True",
+                "",
+                "",
+                f"class {class_name}ListResponse(BaseModel):",
+                f"    items: list[{class_name}Response]",
+                "    total: int",
             ]
 
-            self._write_file(f"{base}/schemas/{table.name}.py", "\n".join(lines))
+            self._write_file(f"{base}/schemas/{file_stem}.py", "\n".join(lines) + "\n")
 
     async def _generate_routes(self, base: str, tables):
         for table in tables:
-            class_name = self._capitalize(table.name)
+            tname = safe_identifier(table.name, "table")
+            class_name = safe_identifier(table.name, "class")
+            file_stem = safe_identifier(table.name, "file")
 
-            content = f'''from fastapi import APIRouter, Depends, HTTPException
+            content = f'''"""Routes CRUD pour {tname}.
+
+Note d'architecture : tous les utilisateurs authentifiés de l'application
+partagent les mêmes données (une seule organisation).
+"""
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from uuid import UUID
-from typing import Optional
-from database import get_db
+
+from auth.models import User
+from core.errors import HasChildrenError, parse_uuid_or_404
 from core.security import get_current_user
-from models.{table.name} import {class_name}
-from schemas.{table.name} import {class_name}Create, {class_name}Update, {class_name}Response
+from database import get_db
+from models.{file_stem} import {class_name}
+from schemas.{file_stem} import (
+    {class_name}Create,
+    {class_name}ListResponse,
+    {class_name}Response,
+    {class_name}Update,
+)
 
-router = APIRouter(prefix="/{table.name}", tags=["{class_name}"])
+router = APIRouter(prefix="/{tname}", tags=["{class_name}"])
 
-@router.post("/", response_model={class_name}Response)
-async def create(
+
+@router.post("", response_model={class_name}Response, status_code=status.HTTP_201_CREATED)
+def create_item(
     data: {class_name}Create,
     db: Session = Depends(get_db),
-    user_id: str = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     item = {class_name}(**data.model_dump())
     db.add(item)
@@ -399,131 +882,235 @@ async def create(
     db.refresh(item)
     return item
 
-@router.get("/", response_model=list[{class_name}Response])
-async def list_all(
-    skip: int = 0,
-    limit: int = 20,
+
+@router.get("", response_model={class_name}ListResponse)
+def list_items(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    user_id: str = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
-    return db.query({class_name}).offset(skip).limit(limit).all()
+    total = db.query({class_name}).count()
+    items = (
+        db.query({class_name})
+        .order_by({class_name}.created_at.asc(), {class_name}.id.asc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return {{"items": items, "total": total}}
+
 
 @router.get("/{{item_id}}", response_model={class_name}Response)
-async def get_one(
-    item_id: UUID,
+def get_item(
+    item_id: str,
     db: Session = Depends(get_db),
-    user_id: str = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
-    item = db.query({class_name}).filter({class_name}.id == item_id).first()
-    if not item:
-        raise HTTPException(404, "Non trouvé")
+    uid = parse_uuid_or_404(item_id)
+    item = db.query({class_name}).filter({class_name}.id == uid).first()
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ressource introuvable")
     return item
 
-@router.patch("/{{item_id}}", response_model={class_name}Response)
-async def update(
-    item_id: UUID,
+
+@router.put("/{{item_id}}", response_model={class_name}Response)
+def update_item(
+    item_id: str,
     data: {class_name}Update,
     db: Session = Depends(get_db),
-    user_id: str = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
-    item = db.query({class_name}).filter({class_name}.id == item_id).first()
-    if not item:
-        raise HTTPException(404, "Non trouvé")
-    
+    uid = parse_uuid_or_404(item_id)
+    item = db.query({class_name}).filter({class_name}.id == uid).first()
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ressource introuvable")
+
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(item, key, value)
-    
+
     db.commit()
     db.refresh(item)
     return item
 
-@router.delete("/{{item_id}}")
-async def delete(
-    item_id: UUID,
+
+@router.delete("/{{item_id}}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_item(
+    item_id: str,
     db: Session = Depends(get_db),
-    user_id: str = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
-    item = db.query({class_name}).filter({class_name}.id == item_id).first()
-    if not item:
-        raise HTTPException(404, "Non trouvé")
-    
-    db.delete(item)
-    db.commit()
-    return {{"message": "Supprimé"}}
+    uid = parse_uuid_or_404(item_id)
+    item = db.query({class_name}).filter({class_name}.id == uid).first()
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ressource introuvable")
+
+    try:
+        db.delete(item)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        pgcode = getattr(getattr(exc, "orig", None), "pgcode", None)
+        if pgcode == "23503":
+            raise HasChildrenError()
+        raise
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 '''
-            self._write_file(f"{base}/routes/{table.name}.py", content)
+            self._write_file(f"{base}/routes/{file_stem}.py", content)
 
     async def _generate_main(self, base: str, tables):
-        routes_import = "\n".join([f"from routes.{table.name} import router as {table.name}_router" for table in tables])
-        routes_include = "\n".join([f"app.include_router({table.name}_router, prefix=\"/api\")" for table in tables])
+        safe_files = [safe_identifier(table.name, "file") for table in tables]
+        routes_import = "\n".join([f"from routes.{fname} import router as {fname}_router" for fname in safe_files])
+        routes_include = "\n".join([f'app.include_router({fname}_router, prefix="/api")' for fname in safe_files])
 
-        main = f'''from fastapi import FastAPI
+        main = f'''from contextlib import asynccontextmanager
+import logging
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from database import Base, engine
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
+
 from auth.router import router as auth_router
 from core.config import settings
+from core.errors import HasChildrenError
+from database import init_db
 {routes_import}
 
-Base.metadata.create_all(bind=engine)
+logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Application Générée")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db(max_wait_seconds=30)
+    yield
+
+
+app = FastAPI(title="Application Générée", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.get_cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.exception_handler(HasChildrenError)
+async def has_children_handler(_request: Request, exc: HasChildrenError):
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={{"detail": exc.detail, "code": "HAS_CHILDREN"}},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(_request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={{"detail": exc.errors()}},
+    )
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(_request: Request, exc: IntegrityError):
+    pgcode = getattr(getattr(exc, "orig", None), "pgcode", None)
+    if pgcode == "23505":
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={{"detail": "Conflit de contrainte d\'unicité"}},
+        )
+    if pgcode == "23503":
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={{"detail": "Référence étrangère inexistante"}},
+        )
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={{"detail": "Contrainte d\'intégrité non respectée"}},
+    )
+
+
+@app.exception_handler(DataError)
+async def data_error_handler(_request: Request, _exc: DataError):
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={{"detail": "Données invalides"}},
+    )
+
+
+@app.exception_handler(SQLAlchemyError)
+async def sqlalchemy_error_handler(_request: Request, exc: SQLAlchemyError):
+    logger.warning("Erreur SQLAlchemy traitée: %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={{"detail": "Erreur de données"}},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(_request: Request, exc: Exception):
+    logger.exception("Erreur interne non gérée: %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={{"detail": "Erreur interne"}},
+    )
+
 
 app.include_router(auth_router, prefix="/api")
 {routes_include}
 
-@app.get("/")
-async def root():
-    return {{"message": "API Full-Stack en ligne"}}
 
-@app.get("/config")
-async def get_config():
-    """Retourne la configuration de l'application (utilisée par le frontend)"""
-    return {{
-        "api_url": "{{BASE_URL}}",
-        "app_name": "Application Générée",
-        "version": "1.0.0"
-    }}
+@app.get("/health")
+def health():
+    return {{"status": "ok"}}
 '''
         self._write_file(f"{base}/main.py", main)
 
     def _generate_env(self, base: str):
-        env = '''APP_NAME=Application Générée
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/app_db
-SECRET_KEY=votre-clé-très-secrète-ici
-ACCESS_TOKEN_EXPIRE_HOURS=24
-# Optional: Override the backend API URL for frontend
-# VITE_API_URL=http://localhost:8000/api
+        env = '''# Variables obligatoires (aucune valeur par défaut en production)
+DATABASE_URL=
+SECRET_KEY=
+ACCESS_TOKEN_MINUTES=60
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 '''
         self._write_file(f"{base}/.env.example", env)
 
     def _generate_dockerfile(self, base: str):
-        dockerfile = '''FROM python:3.11-slim
+        dockerfile = '''FROM python:3.12-slim
 WORKDIR /app
+RUN adduser --disabled-password --gecos "" appuser
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
+RUN chown -R appuser:appuser /app
+USER appuser
+EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 '''
         self._write_file(f"{base}/Dockerfile", dockerfile)
 
+    def _generate_dockerignore(self, base: str):
+        dockerignore = '''__pycache__
+**/__pycache__
+*.pyc
+.venv
+.env
+.git
+'''
+        self._write_file(f"{base}/.dockerignore", dockerignore)
+
     def _generate_requirements(self, base: str):
-        requirements = '''fastapi==0.104.1
-uvicorn==0.24.0
-sqlalchemy==2.0.23
-psycopg2-binary==2.9.9
-python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
-pydantic-settings==2.1.0
-pydantic[email]==2.5.0
-python-multipart==0.0.6
+        requirements = '''fastapi==0.162.5
+uvicorn==0.54.0
+sqlalchemy==2.0.57
+psycopg2-binary==2.9.13
+pydantic==2.14.3
+pydantic-settings==2.16.2
+email-validator==2.3.0
+PyJWT==2.15.1
+bcrypt==5.0.0
 '''
         self._write_file(f"{base}/requirements.txt", requirements)
 

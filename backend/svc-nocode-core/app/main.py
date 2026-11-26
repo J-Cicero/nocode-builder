@@ -13,6 +13,7 @@ from app.core.database import Base, engine
 from app.core.identity import decode_access_token, is_public_path
 from app.core.logging import setup_logging
 from app.modules.ai.validation import AIServiceError
+from app.modules.generator.generator_engine import ExportInvalidNamesError
 from app.modules.templates.catalog import TEMPLATE_CATALOG as _PRELOADED_TEMPLATES  # noqa: F401
 
 # ─── Logging Setup ──────────────────────────────────────────────────────────────
@@ -71,6 +72,14 @@ async def ai_service_error_handler(request: Request, exc: AIServiceError):
     if exc.errors:
         payload["errors"] = exc.errors
     return JSONResponse(status_code=exc.status_code, content=payload)
+
+
+@app.exception_handler(ExportInvalidNamesError)
+async def export_invalid_names_handler(request: Request, exc: ExportInvalidNamesError):
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"code": "EXPORT_INVALID_NAMES", "detail": exc.errors},
+    )
 
 # ─── CORS ───────────────────────────────────────────────────────────────────────
 app.add_middleware(

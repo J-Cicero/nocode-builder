@@ -14,7 +14,7 @@ from app.modules.generator.schema import (
     DeploymentPreviewResponse,
     DeploymentResponse,
 )
-from app.modules.generator.generator_engine import GeneratorEngine
+from app.modules.generator.generator_engine import ExportInvalidNamesError, GeneratorEngine
 from app.modules.interface_builder.models import Interface, Page, Composant, Section
 from app.modules.projects.repository import ProjectRepository
 from app.modules.generator.preview_renderer import render_preview_site, build_static_site_files
@@ -63,6 +63,16 @@ class GeneratorService:
             }
             generation = await self.repo.update(generation, update_data)
 
+        except ExportInvalidNamesError as exc:
+            await self.repo.update(
+                generation,
+                {
+                    "statut": StatutGeneration.FAILED,
+                    "erreur": "; ".join(exc.errors),
+                    "completed_at": datetime.utcnow(),
+                },
+            )
+            raise
         except Exception as e:
             # Erreur
             update_data = {
