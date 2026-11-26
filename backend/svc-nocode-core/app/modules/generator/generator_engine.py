@@ -1008,9 +1008,13 @@ async def has_children_handler(_request: Request, exc: HasChildrenError):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(_request: Request, exc: RequestValidationError):
+    safe_errors = [
+        {{"loc": list(err.get("loc", [])), "msg": str(err.get("msg", "")), "type": str(err.get("type", ""))}}
+        for err in exc.errors()
+    ]
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        content={{"detail": jsonable_encoder(exc.errors())}},
+        content={{"detail": safe_errors}},
     )
 
 
