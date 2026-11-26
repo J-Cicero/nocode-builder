@@ -966,6 +966,7 @@ def delete_item(
         main = f'''from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -1009,7 +1010,7 @@ async def has_children_handler(_request: Request, exc: HasChildrenError):
 async def validation_error_handler(_request: Request, exc: RequestValidationError):
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        content={{"detail": exc.errors()}},
+        content={{"detail": jsonable_encoder(exc.errors())}},
     )
 
 
