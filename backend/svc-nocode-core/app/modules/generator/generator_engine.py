@@ -6,10 +6,11 @@ import re
 import unicodedata
 import zipfile
 import shutil
-import tempfile
+from uuid import uuid4
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.storage import get_exports_dir, prune_project_exports
 from app.modules.projects.repository import ProjectRepository
 from app.modules.schema.repository import (
     SchemaRepository,
@@ -73,12 +74,27 @@ _FIELD_SYSTEM_RESERVED = frozenset({"id", "created_at", "updated_at"})
 _ALL_RESERVED = _PYTHON_RESERVED | _SQL_RESERVED | _API_RESERVED
 
 
+MAX_EXPORT_TABLES = 50
+MAX_EXPORT_FIELDS_PER_TABLE = 100
+MAX_EXPORT_PAGES = 50
+MAX_EXPORT_SECTIONS_PER_PAGE = 200
+MAX_EXPORT_ZIP_BYTES = 20 * 1024 * 1024
+
+
 class ExportInvalidNamesError(Exception):
     """Levée avant toute écriture disque lorsque des noms de tables/champs sont invalides."""
 
     def __init__(self, errors: list[str]):
         self.errors = list(errors)
         super().__init__("; ".join(self.errors))
+
+
+class ExportTooLargeError(Exception):
+    """Levée lorsqu'un projet dépasse les limites de taille d'export."""
+
+    def __init__(self, detail: str):
+        self.detail = detail
+        super().__init__(detail)
 
 
 def safe_identifier(name: str, kind: str) -> str:
@@ -205,22 +221,65 @@ class GeneratorEngine:
                 fk_map[(tgt_tbl, fk_col)] = (src_tbl, parent_col)
         return fk_map
 
-    async def generate(self) -> str:
-        """Génère le backend + frontend et retourne le chemin du ZIP"""
+    @staticmethod
+    def _neutralize_markdown(raw: str) -> str:
+        """Neutralise tout HTML ou syntaxe Markdown active dans le nom de projet."""
+        cleaned = re.sub(r"<[^>]*>", "", raw or "")
+        cleaned = re.sub(r"[#*_`\[\]<>\\]+", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        return cleaned or "Application"
+
+    async def generate(self, generation_id: UUID | None = None) -> str:
+        """Génère le backend + frontend + packaging racine dans /data/exports et retourne le chemin du ZIP."""
         self.warnings = []
 
-        # Récupère et valide le schéma AVANT de créer le répertoire temporaire
+        # Récupère et valide le schéma + limites AVANT toute écriture
         schemas = await self.schema_repo.get_by_project_id(self.project_id)
         if not schemas:
             raise Exception("Aucun schéma trouvé")
 
         schema = schemas[0] if isinstance(schemas, list) else schemas
         tables = await self.table_repo.get_all_by_schema(schema.tracking_id)
+        if len(tables) > MAX_EXPORT_TABLES:
+            raise ExportTooLargeError(
+                f"Trop de tables ({len(tables)} > limite {MAX_EXPORT_TABLES})."
+            )
+
         fields_by_table = await self._validate_schema_names(tables)
+        for tbl in tables:
+            fcount = len(fields_by_table.get(tbl.tracking_id, []))
+            if fcount > MAX_EXPORT_FIELDS_PER_TABLE:
+                raise ExportTooLargeError(
+                    f"La table '{tbl.name}' contient trop de champs ({fcount} > limite {MAX_EXPORT_FIELDS_PER_TABLE})."
+                )
+
         relations = await self.rel_repo.get_all_by_schema(schema.tracking_id)
         fk_map = self._build_fk_map(tables, relations)
 
-        temp_dir = tempfile.mkdtemp()
+        interface_repo = InterfaceRepository(self.db)
+        page_repo = PageRepository(self.db)
+        comp_repo = ComposantRepository(self.db)
+        section_repo = SectionRepository(self.db)
+        interface = await interface_repo.get_by_project_id(self.project_id)
+        pages = await page_repo.get_by_interface_id(interface.tracking_id) if interface else []
+        if len(pages) > MAX_EXPORT_PAGES:
+            raise ExportTooLargeError(
+                f"Trop de pages ({len(pages)} > limite {MAX_EXPORT_PAGES})."
+            )
+        for pg in pages:
+            secs = await section_repo.get_by_page_id(pg.tracking_id)
+            if len(secs) > MAX_EXPORT_SECTIONS_PER_PAGE:
+                raise ExportTooLargeError(
+                    f"La page '{pg.nom}' contient trop de sections ({len(secs)} > limite {MAX_EXPORT_SECTIONS_PER_PAGE})."
+                )
+
+        workflows = await self.wf_repo.get_active_by_project(self.project_id)
+        workflows_count = len(workflows)
+
+        exports_root = get_exports_dir()
+        staging_dir = exports_root / ".staging" / str(uuid4())
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        temp_dir = str(staging_dir)
 
         try:
             # Génère la structure backend
@@ -239,18 +298,35 @@ class GeneratorEngine:
             self._generate_requirements(backend_dir)
 
             # Génère le frontend
-            interface_repo = InterfaceRepository(self.db)
-            page_repo = PageRepository(self.db)
-            comp_repo = ComposantRepository(self.db)
-            section_repo = SectionRepository(self.db)
-            interface = await interface_repo.get_by_project_id(self.project_id)
-            if interface:
-                pages = await page_repo.get_by_interface_id(interface.tracking_id)
-                if pages:
-                    await self._generate_frontend(temp_dir, pages, comp_repo, section_repo, tables, fields_by_table, fk_map)
+            has_frontend = False
+            if pages:
+                await self._generate_frontend(temp_dir, pages, comp_repo, section_repo, tables, fields_by_table, fk_map)
+                has_frontend = True
 
-            # Compresse en ZIP
-            zip_path = await self._create_zip(temp_dir)
+            # Workflows non exportés en V1 -> warning dédié
+            if workflows_count > 0:
+                self.warnings.append(f"workflows: {workflows_count} défini(s), non exporté(s)")
+
+            # Génère les fichiers racine (docker-compose.yml, .env.example, .gitignore, README.md, frontend Dockerfile)
+            await self._generate_packaging(temp_dir, has_frontend=has_frontend, workflows_count=workflows_count)
+
+            # Compresse dans le volume persistant /data/exports/{project_id}/{generation_id}.zip
+            proj_export_dir = exports_root / str(self.project_id)
+            proj_export_dir.mkdir(parents=True, exist_ok=True)
+            archive_stem = str(generation_id) if generation_id else str(uuid4())
+            zip_target = proj_export_dir / f"{archive_stem}.zip"
+            zip_path = await self._create_zip(temp_dir, str(zip_target))
+
+            if os.path.getsize(zip_path) > MAX_EXPORT_ZIP_BYTES:
+                try:
+                    os.unlink(zip_path)
+                except OSError:
+                    pass
+                raise ExportTooLargeError(
+                    f"Archive ZIP trop volumineuse (> {MAX_EXPORT_ZIP_BYTES // (1024 * 1024)} Mo)."
+                )
+
+            prune_project_exports(self.project_id, keep=20)
             return zip_path
 
         finally:
@@ -1421,14 +1497,237 @@ bcrypt==5.0.0
             ] + [f"- {w}" for w in self.warnings]
             (front_dir / "EXPORT_NOTES.md").write_text("\n".join(notes_lines) + "\n", encoding="utf-8")
 
-    async def _create_zip(self, source_dir: str) -> str:
-        """Crée un ZIP du répertoire généré"""
-        zip_path = f"{source_dir}.zip"
+    async def _generate_packaging(self, base: str, *, has_frontend: bool, workflows_count: int) -> None:
+        """Génère README.md, docker-compose.yml, .env.example, .gitignore et le packaging web Nginx."""
+        project = await ProjectRepository(self.db).get_by_tracking_id(self.project_id)
+        safe_title = self._neutralize_markdown(
+            project.name if project and getattr(project, "name", None) else "Application Générée"
+        )
+
+        web_service = ""
+        if has_frontend:
+            web_service = """
+  web:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:8100}
+    ports:
+      - "${WEB_PORT:-8180}:8080"
+"""
+            front_dockerfile = """FROM node:22.11.0-alpine AS builder
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+FROM nginxinc/nginx-unprivileged:1.27.3-alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/dist /usr/share/nginx/html
+COPY docker-entrypoint.sh /docker-entrypoint.sh
+USER root
+RUN chmod +x /docker-entrypoint.sh && chown -R 101:101 /usr/share/nginx/html
+USER 101
+EXPOSE 8080
+ENTRYPOINT ["/docker-entrypoint.sh"]
+"""
+            front_entrypoint = """#!/bin/sh
+set -eu
+API_URL="${API_PUBLIC_URL:-http://localhost:8100}"
+ESCAPED_URL="$(printf '%s' "$API_URL" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+printf '{\n  "apiUrl": "%s"\n}\n' "$ESCAPED_URL" > /usr/share/nginx/html/config.json
+exec nginx -g "daemon off;"
+"""
+            front_nginx = """server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+
+    location = /config.json {
+        add_header Cache-Control "no-store";
+        try_files $uri =404;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+"""
+            front_dockerignore = """node_modules
+dist
+.git
+.env
+"""
+            self._write_file(f"{base}/frontend/Dockerfile", front_dockerfile)
+            self._write_file(f"{base}/frontend/docker-entrypoint.sh", front_entrypoint)
+            self._write_file(f"{base}/frontend/nginx.conf", front_nginx)
+            self._write_file(f"{base}/frontend/.dockerignore", front_dockerignore)
+
+        compose_yml = f"""services:
+  db:
+    image: postgres:15.10-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${{POSTGRES_USER:-appuser}}
+      POSTGRES_PASSWORD: ${{POSTGRES_PASSWORD:?POSTGRES_PASSWORD doit etre defini dans .env}}
+      POSTGRES_DB: ${{POSTGRES_DB:-app_db}}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${{POSTGRES_USER:-appuser}} -d $${{POSTGRES_DB:-app_db}}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${{POSTGRES_USER:-appuser}}:${{POSTGRES_PASSWORD:?POSTGRES_PASSWORD doit etre defini dans .env}}@db:5432/${{POSTGRES_DB:-app_db}}
+      SECRET_KEY: ${{SECRET_KEY:?SECRET_KEY doit etre defini dans .env (32 caracteres minimum)}}
+      ACCESS_TOKEN_MINUTES: ${{ACCESS_TOKEN_MINUTES:-60}}
+      CORS_ORIGINS: http://localhost:${{WEB_PORT:-8180}},http://127.0.0.1:${{WEB_PORT:-8180}}
+    ports:
+      - "${{API_PORT:-8100}}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+{web_service}
+volumes:
+  pg_data:
+"""
+        self._write_file(f"{base}/docker-compose.yml", compose_yml)
+
+        env_example = """# Copiez ce fichier vers .env puis renseignez les secrets obligatoires.
+# Generer un secret aleatoire : openssl rand -hex 32
+POSTGRES_USER=appuser
+POSTGRES_PASSWORD=
+POSTGRES_DB=app_db
+SECRET_KEY=
+ACCESS_TOKEN_MINUTES=60
+API_PORT=8100
+WEB_PORT=8180
+API_PUBLIC_URL=http://localhost:8100
+"""
+        self._write_file(f"{base}/.env.example", env_example)
+
+        gitignore = """.env
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.venv/
+"""
+        self._write_file(f"{base}/.gitignore", gitignore)
+
+        limits_items = [f"- {w}" for w in self.warnings]
+        if workflows_count == 0:
+            limits_items.append("- workflows non exportés en V1.")
+        limits_block = "\n".join(limits_items)
+
+        readme = f"""# {safe_title}
+
+Application web exportée (FastAPI + PostgreSQL + React/Vite).
+
+## Prérequis
+
+- Docker et Docker Compose v2 (recommandé), ou Python 3.12+ et Node.js 18+ avec PostgreSQL 15+ en local.
+
+## Démarrage avec Docker
+
+```bash
+cp .env.example .env
+# Editez .env pour definir POSTGRES_PASSWORD et SECRET_KEY (32 caracteres minimum)
+docker compose up -d --build
+```
+
+- API : `http://localhost:8100/health`
+- Interface web : `http://localhost:8180`
+
+## Démarrage sans Docker
+
+### Backend
+```bash
+cd backend
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+uvicorn main:app --host 127.0.0.1 --port 8100
+```
+
+### Frontend
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+## Variables
+
+| Variable | Obligatoire | Description |
+| --- | --- | --- |
+| `POSTGRES_USER` | Non | Utilisateur PostgreSQL (défaut `appuser`) |
+| `POSTGRES_PASSWORD` | Oui | Mot de passe PostgreSQL (sans valeur par défaut) |
+| `POSTGRES_DB` | Non | Nom de la base PostgreSQL (défaut `app_db`) |
+| `SECRET_KEY` | Oui | Clé secrète JWT de 32 caractères minimum |
+| `ACCESS_TOKEN_MINUTES` | Non | Durée de validité du jeton en minutes (défaut `60`) |
+| `API_PORT` | Non | Port exposé pour l'API (défaut `8100`) |
+| `WEB_PORT` | Non | Port exposé pour le frontend (défaut `8180`) |
+| `API_PUBLIC_URL` | Non | URL publique de l'API écrite dans `config.json` (défaut `http://localhost:8100`) |
+
+## Première connexion
+
+1. Ouvrez `http://localhost:8180/#/register` pour inscrire un premier utilisateur (email valide + mot de passe de 8 caractères minimum).
+2. Connectez-vous sur `http://localhost:8180/#/login`.
+3. Tous les utilisateurs authentifiés de l'application partagent les mêmes données (modèle mono-organisation).
+
+## Sauvegarde et restauration de la base
+
+```bash
+docker compose exec -T db pg_dump -U appuser app_db > backup.sql
+docker compose exec -T db psql -U appuser app_db < backup.sql
+```
+
+## Dépannage
+
+- **Port occupé** : modifiez `API_PORT` ou `WEB_PORT` dans `.env` puis relancez `docker compose up -d`.
+- **CORS** : vérifiez que `WEB_PORT` correspond bien au port utilisé dans le navigateur et que `API_PUBLIC_URL` pointe sur l'API.
+- **Base indisponible** : l'API attend automatiquement PostgreSQL jusqu'à 30 secondes au démarrage ; vérifiez `docker compose logs db`.
+- **Token expiré** : reconnectez-vous sur `#/login` (la durée est réglable via `ACCESS_TOKEN_MINUTES`).
+
+## Limites connues
+
+{limits_block}
+"""
+        self._write_file(f"{base}/README.md", readme)
+
+    async def _create_zip(self, source_dir: str, zip_path: str) -> str:
+        """Crée un ZIP déterministe du répertoire généré (sans fichiers interdits)."""
+        forbidden_dirs = {"node_modules", "dist", "__pycache__", ".git", ".venv"}
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
             for root, dirs, files in os.walk(source_dir):
-                for file in files:
+                dirs[:] = sorted(d for d in dirs if d not in forbidden_dirs)
+                for file in sorted(files):
+                    if file == ".env" or file.endswith(".pyc"):
+                        continue
                     file_path = os.path.join(root, file)
-                    arcname = os.path.relpath(file_path, source_dir)
+                    arcname = os.path.relpath(file_path, source_dir).replace("\\", "/")
                     zipf.write(file_path, arcname)
         return zip_path
 

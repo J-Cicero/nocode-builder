@@ -14,7 +14,7 @@ from app.modules.generator.schema import (
     DeploymentPreviewResponse,
     DeploymentResponse,
 )
-from app.modules.generator.generator_engine import ExportInvalidNamesError, GeneratorEngine
+from app.modules.generator.generator_engine import ExportInvalidNamesError, ExportTooLargeError, GeneratorEngine
 from app.modules.interface_builder.models import Interface, Page, Composant, Section
 from app.modules.projects.repository import ProjectRepository
 from app.modules.generator.preview_renderer import render_preview_site, build_static_site_files
@@ -50,7 +50,7 @@ class GeneratorService:
 
             # Lance la génération
             engine = GeneratorEngine(self.db, project_id)
-            zip_path = await engine.generate()
+            zip_path = await engine.generate(generation_id=generation.tracking_id)
 
             # Mise à jour réussie
             merged_config = dict(generation.config or {})
@@ -63,12 +63,13 @@ class GeneratorService:
             }
             generation = await self.repo.update(generation, update_data)
 
-        except ExportInvalidNamesError as exc:
+        except (ExportInvalidNamesError, ExportTooLargeError) as exc:
+            err_msg = "; ".join(exc.errors) if hasattr(exc, "errors") else str(exc)
             await self.repo.update(
                 generation,
                 {
                     "statut": StatutGeneration.FAILED,
-                    "erreur": "; ".join(exc.errors),
+                    "erreur": err_msg,
                     "completed_at": datetime.utcnow(),
                 },
             )
@@ -185,7 +186,7 @@ class GeneratorService:
 
         pages_payload = await self._extract_pages_payload(project_id, project)
         deployment_id = str(project_id)
-        render_preview_site(str(project_id), pages_payload, deployment_id)
+        render_preview_site(project.name or str(project_id), pages_payload, deployment_id)
         preview_url = f"{base_url.rstrip('/')}/public-deployments/{deployment_id}/"
 
         return DeploymentPreviewResponse(

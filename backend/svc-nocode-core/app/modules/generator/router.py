@@ -7,6 +7,7 @@ from uuid import UUID
 from app.core.database import get_db
 from app.core.identity import get_current_identity as get_current_user, Identity as User
 from app.core.ownership import assert_project_owner, require_ownership
+from app.core.storage import sanitize_download_filename
 from app.modules.generator.service import GeneratorService
 from app.modules.generator.schema import (
     GenerationCreate,
@@ -92,10 +93,12 @@ async def download_generation(
             detail="Fichier ZIP introuvable",
         )
     
+    safe_name = sanitize_download_filename(generation.nom)
     return FileResponse(
         path=generation.url_zip,
         media_type="application/zip",
-        filename=f"{generation.nom}.zip",
+        filename=safe_name,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )
 
 

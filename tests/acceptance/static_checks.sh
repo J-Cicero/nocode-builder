@@ -100,8 +100,8 @@ echo "[static:buildkit_selftest] Script témoin sans DOCKER_BUILDKIT=0 détecté
 
 # 5. Validation permanente du catalogue de templates hors conteneur (sans variable d'env hôte)
 CAT_PY="$PYTHON_BIN"
-if ! "$CAT_PY" -c "import pydantic, pydantic_settings, sqlalchemy" >/dev/null 2>&1; then
-  "$VENV_PY" -m pip install -q pydantic pydantic-settings sqlalchemy
+if ! "$CAT_PY" -c "import pydantic, pydantic_settings, sqlalchemy, greenlet, asyncpg" >/dev/null 2>&1; then
+  "$VENV_PY" -m pip install -q pydantic pydantic-settings "sqlalchemy[asyncio]" asyncpg
   CAT_PY="$VENV_PY"
 fi
 
@@ -460,5 +460,44 @@ if check_no_secret_logs_or_localstorage "$TMP_DIR/bad_secret_log" >/dev/null 2>&
   exit 1
 fi
 echo "[static:no_secret_logs_selftest] console.log(token) témoin détecté | PASS"
+
+# 14. Aucun stockage /tmp pour archives ou previews + aucune valeur par défaut de secret dans le compose généré (+ auto-tests)
+check_storage_and_compose() {
+  local gen_file="$1"
+  local prev_file="$2"
+  local stor_file="$3"
+  "$VENV_PY" - "$gen_file" "$prev_file" "$stor_file" <<'PY'
+import pathlib, re, sys
+gen_txt = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+prev_txt = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8", errors="replace")
+stor_txt = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8", errors="replace")
+errors = []
+for name, txt in (("generator_engine.py", gen_txt), ("preview_renderer.py", prev_txt), ("storage.py", stor_txt)):
+    if "gettempdir" in txt or "mkdtemp" in txt or '"/tmp' in txt or "'/tmp" in txt:
+        errors.append(f"{name}: chemin /tmp ou tempfile interdit")
+if re.search(r"SECRET_KEY:-\S+", gen_txt) or re.search(r"POSTGRES_PASSWORD:-\S+", gen_txt):
+    errors.append("generator_engine.py: valeur par défaut interdite pour SECRET_KEY ou POSTGRES_PASSWORD")
+if errors:
+    print("; ".join(errors))
+    sys.exit(1)
+PY
+}
+
+PREV_FILE="$ROOT_DIR/backend/svc-nocode-core/app/modules/generator/preview_renderer.py"
+STOR_FILE="$ROOT_DIR/backend/svc-nocode-core/app/core/storage.py"
+check_storage_and_compose "$GEN_ENGINE" "$PREV_FILE" "$STOR_FILE"
+echo "[static:storage_and_compose] 0 /tmp pour archives/previews et 0 secret par défaut dans compose | PASS"
+
+printf 'x = tempfile.gettempdir()\n' > "$TMP_DIR/bad_tmp.py"
+printf 'SECRET_KEY: ${SECRET_KEY:-default}\n' > "$TMP_DIR/bad_sec.py"
+if check_storage_and_compose "$TMP_DIR/bad_sec.py" "$PREV_FILE" "$STOR_FILE" >/dev/null 2>&1; then
+  echo "[static:storage_and_compose_selftest_sec] FAIL: SECRET_KEY:-default témoin non détecté"
+  exit 1
+fi
+if check_storage_and_compose "$GEN_ENGINE" "$TMP_DIR/bad_tmp.py" "$STOR_FILE" >/dev/null 2>&1; then
+  echo "[static:storage_and_compose_selftest_tmp] FAIL: gettempdir témoin non détecté"
+  exit 1
+fi
+echo "[static:storage_and_compose_selftest] /tmp et SECRET_KEY:-default témoins détectés | PASS"
 
 echo "=== RESULTAT STATIC_CHECKS: 100% PASS ==="

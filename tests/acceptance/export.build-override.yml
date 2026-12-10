@@ -1,0 +1,9 @@
+# Contournement local pour les tests sur un poste dont le bridge Docker n'a pas accès Internet.
+# JAMAIS inclus dans les archives ZIP exportées.
+services:
+  api:
+    build:
+      network: host
+  web:
+    build:
+      network: host

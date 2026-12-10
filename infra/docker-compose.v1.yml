@@ -72,6 +72,11 @@ services:
       AI_BASE_URL: ${AI_BASE_URL:-https://api.mistral.ai/v1}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-60}
+      EXPORTS_STORAGE_DIR: /data/exports
+      PREVIEWS_STORAGE_DIR: /data/previews
+    volumes:
+      - nocode_exports_data:/data/exports
+      - nocode_previews_data:/data/previews
     depends_on:
       svc-nocode-core-db:
         condition: service_healthy
@@ -110,3 +115,5 @@ services:
 volumes:
   iam_v1_db_data:
   nocode_v1_db_data:
+  nocode_exports_data:
+  nocode_previews_data:

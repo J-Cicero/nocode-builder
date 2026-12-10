@@ -27,6 +27,9 @@ bash "$DIR/lot6.sh"
 echo ">>> Execution du lot 7..."
 bash "$DIR/lot7.sh"
 
+echo ">>> Execution du lot 8..."
+bash "$DIR/lot8.sh"
+
 echo ">>> Execution du lot 3 live (optionnel)..."
 bash "$DIR/lot3_live.sh"
 

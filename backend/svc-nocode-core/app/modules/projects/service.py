@@ -87,11 +87,14 @@ class ProjectService:
             await repo_db.execute(text("DELETE FROM etapes_workflow WHERE workflow_id IN (SELECT tracking_id FROM workflows WHERE project_id = :pid)").bindparams(pid=pid))
             await repo_db.execute(text("DELETE FROM workflows WHERE project_id = :pid").bindparams(pid=pid))
             
-            # 5. Données
+            # 5. Données & Générations
             await repo_db.execute(text("DELETE FROM historique_donnees WHERE donnee_id IN (SELECT tracking_id FROM donnees_projets WHERE project_id = :pid)").bindparams(pid=pid))
             await repo_db.execute(text("DELETE FROM donnees_projets WHERE project_id = :pid").bindparams(pid=pid))
-            
+            await repo_db.execute(text("DELETE FROM generations WHERE project_id = :pid").bindparams(pid=pid))
+
             await self.repo.delete(project)
+            from app.core.storage import cleanup_project_artifacts
+            cleanup_project_artifacts(pid)
         except IntegrityError:
             await self.repo.db.rollback()
             raise HTTPException(status_code=400, detail="Impossible de supprimer ce projet car il contient des données liées.")

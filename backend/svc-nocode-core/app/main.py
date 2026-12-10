@@ -13,7 +13,7 @@ from app.core.database import Base, engine
 from app.core.identity import decode_access_token, is_public_path
 from app.core.logging import setup_logging
 from app.modules.ai.validation import AIServiceError
-from app.modules.generator.generator_engine import ExportInvalidNamesError
+from app.modules.generator.generator_engine import ExportInvalidNamesError, ExportTooLargeError
 from app.modules.templates.catalog import TEMPLATE_CATALOG as _PRELOADED_TEMPLATES  # noqa: F401
 
 # ─── Logging Setup ──────────────────────────────────────────────────────────────
@@ -81,6 +81,14 @@ async def export_invalid_names_handler(request: Request, exc: ExportInvalidNames
         content={"code": "EXPORT_INVALID_NAMES", "detail": exc.errors},
     )
 
+
+@app.exception_handler(ExportTooLargeError)
+async def export_too_large_handler(request: Request, exc: ExportTooLargeError):
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"code": "EXPORT_TOO_LARGE", "detail": exc.detail},
+    )
+
 # ─── CORS ───────────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
@@ -136,6 +144,65 @@ for mod_path, router_name, prefix, tags in modules_to_load:
     except Exception as e:
         logger.warning(f"Could not load module router {mod_path}: {e}")
 
+
+
+# ─── Previews statiques sécurisées (/data/previews) ─────────────────────────────
+_PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:"
+
+
+def _serve_preview_file(deployment_id: str, raw_file_path: str, raw_url_path: str):
+    from pathlib import Path
+    from urllib.parse import unquote
+    from fastapi.responses import FileResponse
+    from app.core.storage import get_previews_dir
+
+    # Rejet strict de toute tentative de traversée, octet nul, chemin absolu ou %2e%2e
+    for probe in (deployment_id, raw_file_path, raw_url_path, unquote(raw_url_path)):
+        low = probe.lower()
+        if ".." in probe or "%2e" in low or "%00" in low or "\x00" in probe or "\\" in probe:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Aperçu introuvable")
+
+    if not deployment_id or "/" in deployment_id or deployment_id.startswith("."):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Aperçu introuvable")
+
+    rel = raw_file_path.lstrip("/") if raw_file_path else "index.html"
+    if not rel or rel.endswith("/"):
+        rel = f"{rel}index.html"
+    if raw_file_path.startswith("/") and raw_file_path != "/":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Aperçu introuvable")
+
+    previews_root = get_previews_dir().resolve()
+    deploy_root = (previews_root / deployment_id).resolve()
+    if not deploy_root.is_relative_to(previews_root) or not deploy_root.is_dir() or deploy_root.is_symlink():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Aperçu introuvable")
+
+    candidate = deploy_root / rel
+    if candidate.is_symlink():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Aperçu introuvable")
+
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(deploy_root) or not resolved.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Aperçu introuvable")
+
+    return FileResponse(
+        path=str(resolved),
+        headers={
+            "Content-Security-Policy": _PREVIEW_CSP,
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+
+@app.get("/public-deployments/{deployment_id}", include_in_schema=False)
+@app.get("/public-deployments/{deployment_id}/", include_in_schema=False)
+async def serve_preview_index(deployment_id: str, request: Request):
+    return _serve_preview_file(deployment_id, "index.html", str(request.url.path))
+
+
+@app.get("/public-deployments/{deployment_id}/{file_path:path}", include_in_schema=False)
+async def serve_preview_asset(deployment_id: str, file_path: str, request: Request):
+    return _serve_preview_file(deployment_id, file_path, str(request.url.path))
 
 
 # ─── Root & Health ──────────────────────────────────────────────────────────────

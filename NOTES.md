@@ -148,3 +148,11 @@ Les points suivants ont été constatés lors de l'audit et consignés ici **san
 5. **Création d'une ligne & rechargement** : soumettre un formulaire connecté (ex. `organizations` ou `products`), vérifier le message de succès, la remise à zéro du formulaire et l'apparition immédiate de la ligne dans la liste/table ; recharger la page (`F5`) et vérifier que la session (`sessionStorage`) et la ligne persistent.
 6. **Déconnexion** : cliquer sur **Déconnexion** dans la barre de navigation ; vérifier la redirection vers `#/login` et l'effacement du jeton dans `sessionStorage`.
 7. **Expiration de session** : se reconnecter, corrompre/expirer le jeton dans `sessionStorage` puis recharger ou paginer une liste ; vérifier l'effacement automatique du jeton et la redirection vers `#/login` avec retour à la page d'origine après reconnexion.
+
+## Lot 8 — Livraison du projet exporté, stockage persistant et preview sécurisée
+
+- **Contournement local de build Docker** : `tests/acceptance/export.build-override.yml` ajoute `build.network: host` (avec `DOCKER_BUILDKIT=0`) pour construire le projet exporté dans les tests sur les postes dont le bridge Docker n'a pas d'accès Internet. Ce fichier n'est **jamais** inclus dans les archives ZIP exportées.
+- **Stockage persistant** : archives ZIP dans `/data/exports` (rétention explicite des 20 plus récentes par projet) et previews dans `/data/previews` (volumes nommés dans `infra/docker-compose.v1.yml`), avec suppression automatique lors de la suppression d'un projet.
+- **Workflows** : non exportés en V1 ; avertissement `workflows: N défini(s), non exporté(s)` dans `warnings` et dans la section `Limites connues` du `README.md`. Constat Partie 1.4 : les actions `send_email` et `send_sms` de `backend/svc-nocode-core/app/modules/workflow_engine/service.py` (lignes 216 et 231) sont bien de simples `print(...)`.
+- **Limites de taille d'export (`422 EXPORT_TOO_LARGE`)** : 50 tables, 100 champs par table, 50 pages, 200 sections par page, 20 Mo de ZIP final.
+- **Preview sécurisée** : rejet strict de `../`, `%2e%2e`, `%00`, chemins absolus, liens symboliques et listing de dossier (`404` uniforme) ; en-têtes `Content-Security-Policy`, `X-Content-Type-Options: nosniff` et `Referrer-Policy: no-referrer`.
