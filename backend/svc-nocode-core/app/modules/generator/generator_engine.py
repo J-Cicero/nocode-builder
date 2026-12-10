@@ -339,9 +339,9 @@ class GeneratorEngine:
             self._write_file(f"{base}/{folder}/__init__.py", "")
 
     def _write_file(self, path: str, content: str):
-        """Écrit du contenu UTF-8 dans un fichier"""
+        """Écrit du contenu UTF-8 (LF) dans un fichier"""
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(content)
 
     # ─────────────────────────────────────────────────
