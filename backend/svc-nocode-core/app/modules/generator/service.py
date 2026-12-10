@@ -148,7 +148,7 @@ class GeneratorService:
                         "largeur": "100%",
                         "hauteur": "auto",
                         "config": {
-                            "uiType": section.type,
+                            "uiType": section.type.value if hasattr(section.type, "value") else str(section.type),
                             "title": section.title,
                             "props": section.config or {},
                             "connecte_a": section.connecte_a,
