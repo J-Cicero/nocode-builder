@@ -33,6 +33,7 @@ ENV/
 .pytest_cache/
 coverage/
 *.log
+tests/acceptance/out/
 
 # IDE & OS
 .idea/

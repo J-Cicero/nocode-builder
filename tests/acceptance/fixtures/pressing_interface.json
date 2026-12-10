@@ -1,0 +1,203 @@
+{
+  "pages": [
+    {
+      "name": "Accueil",
+      "path": "/",
+      "device": "desktop",
+      "is_home": true,
+      "sections": [
+        {
+          "type": "navbar",
+          "ordre": 0,
+          "title": "Pressing de l'Étoile",
+          "config": {
+            "brand": "Pressing de l'Étoile",
+            "links": [
+              {"label": "Accueil", "path": "/"},
+              {"label": "Clients", "path": "/clients"},
+              {"label": "Vêtements", "path": "/vetements"},
+              {"label": "Commandes", "path": "/commandes"}
+            ]
+          }
+        },
+        {
+          "type": "hero",
+          "ordre": 1,
+          "title": "Bienvenue au Pressing de l'Étoile",
+          "config": {
+            "title": "Bienvenue au Pressing de l'Étoile",
+            "subtitle": "Gestion moderne des dépôts, vêtements et commandes clients.",
+            "cta_label": "Voir les clients",
+            "cta_path": "/clients"
+          }
+        },
+        {
+          "type": "stats-row",
+          "ordre": 2,
+          "title": "Indicateurs clés",
+          "config": {
+            "stats": [
+              {"label": "Clients enregistrés", "metric": "count", "table": "clients"},
+              {"label": "Vêtements au catalogue", "metric": "count", "table": "vetements"},
+              {"label": "Commandes suivies", "metric": "count", "table": "commandes"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Clients",
+      "path": "/clients",
+      "device": "desktop",
+      "is_home": false,
+      "sections": [
+        {
+          "type": "navbar",
+          "ordre": 0,
+          "title": "Pressing de l'Étoile",
+          "config": {
+            "brand": "Pressing de l'Étoile",
+            "links": [
+              {"label": "Accueil", "path": "/"},
+              {"label": "Clients", "path": "/clients"},
+              {"label": "Vêtements", "path": "/vetements"},
+              {"label": "Commandes", "path": "/commandes"}
+            ]
+          }
+        },
+        {
+          "type": "data-table",
+          "ordre": 1,
+          "title": "Liste des clients",
+          "connecte_a": "clients",
+          "config": {
+            "title": "Liste des clients",
+            "columns": [
+              {"field": "nom", "label": "Nom"},
+              {"field": "telephone", "label": "Téléphone"},
+              {"field": "email", "label": "Email"}
+            ]
+          }
+        },
+        {
+          "type": "form",
+          "ordre": 2,
+          "title": "Ajouter un client",
+          "connecte_a": "clients",
+          "config": {
+            "title": "Ajouter un client",
+            "fields": [
+              {"name": "nom", "label": "Nom", "type": "text", "required": true},
+              {"name": "telephone", "label": "Téléphone", "type": "text", "required": true},
+              {"name": "email", "label": "Email", "type": "email", "required": false}
+            ],
+            "submit_label": "Enregistrer le client"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Vêtements",
+      "path": "/vetements",
+      "device": "desktop",
+      "is_home": false,
+      "sections": [
+        {
+          "type": "navbar",
+          "ordre": 0,
+          "title": "Pressing de l'Étoile",
+          "config": {
+            "brand": "Pressing de l'Étoile",
+            "links": [
+              {"label": "Accueil", "path": "/"},
+              {"label": "Clients", "path": "/clients"},
+              {"label": "Vêtements", "path": "/vetements"},
+              {"label": "Commandes", "path": "/commandes"}
+            ]
+          }
+        },
+        {
+          "type": "data-table",
+          "ordre": 1,
+          "title": "Catalogue des vêtements",
+          "connecte_a": "vetements",
+          "config": {
+            "title": "Catalogue des vêtements",
+            "columns": [
+              {"field": "libelle", "label": "Libellé"},
+              {"field": "categorie", "label": "Catégorie"},
+              {"field": "couleur", "label": "Couleur"}
+            ]
+          }
+        },
+        {
+          "type": "form",
+          "ordre": 2,
+          "title": "Nouveau vêtement",
+          "connecte_a": "vetements",
+          "config": {
+            "title": "Nouveau vêtement",
+            "fields": [
+              {"name": "libelle", "label": "Libellé", "type": "text", "required": true},
+              {"name": "categorie", "label": "Catégorie", "type": "text", "required": true},
+              {"name": "couleur", "label": "Couleur", "type": "text", "required": false}
+            ],
+            "submit_label": "Ajouter le vêtement"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Commandes",
+      "path": "/commandes",
+      "device": "desktop",
+      "is_home": false,
+      "sections": [
+        {
+          "type": "navbar",
+          "ordre": 0,
+          "title": "Pressing de l'Étoile",
+          "config": {
+            "brand": "Pressing de l'Étoile",
+            "links": [
+              {"label": "Accueil", "path": "/"},
+              {"label": "Clients", "path": "/clients"},
+              {"label": "Vêtements", "path": "/vetements"},
+              {"label": "Commandes", "path": "/commandes"}
+            ]
+          }
+        },
+        {
+          "type": "data-table",
+          "ordre": 1,
+          "title": "Suivi des commandes",
+          "connecte_a": "commandes",
+          "config": {
+            "title": "Suivi des commandes",
+            "columns": [
+              {"field": "numero", "label": "Numéro"},
+              {"field": "statut", "label": "Statut"},
+              {"field": "montant_total", "label": "Montant total"}
+            ]
+          }
+        },
+        {
+          "type": "form",
+          "ordre": 2,
+          "title": "Créer une commande",
+          "connecte_a": "commandes",
+          "config": {
+            "title": "Créer une commande",
+            "fields": [
+              {"name": "numero", "label": "Numéro", "type": "text", "required": true},
+              {"name": "statut", "label": "Statut", "type": "text", "required": true},
+              {"name": "montant_total", "label": "Montant total", "type": "number", "required": true},
+              {"name": "client_id", "label": "Client", "type": "text", "required": true}
+            ],
+            "submit_label": "Enregistrer la commande"
+          }
+        }
+      ]
+    }
+  ]
+}

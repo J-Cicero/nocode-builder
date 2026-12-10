@@ -64,6 +64,12 @@ def _extract_mode(messages: list[dict[str, Any]]) -> str:
     return match[-1] if match else "valid"
 
 
+def _extract_fixture(messages: list[dict[str, Any]]) -> str | None:
+    joined = " ".join(str(m.get("content", "")) for m in messages)
+    match = re.findall(r"\[\[FIXTURE:([a-zA-Z0-9_]+)\]\]", joined)
+    return match[-1] if match else None
+
+
 def _completion_payload(content: str, model: str = "fake-model") -> dict[str, Any]:
     return {
         "id": "chatcmpl-fake-lot3",
@@ -137,6 +143,7 @@ class FakeAIHandler(BaseHTTPRequestHandler):
 
         call_type = _identify_call_type(messages)
         mode = _extract_mode(messages)
+        fixture_prefix = _extract_fixture(messages)
         _record_stat(call_type, mode)
 
         if mode == "auth_error":
@@ -152,6 +159,78 @@ class FakeAIHandler(BaseHTTPRequestHandler):
 
         if mode == "invalid_json":
             self._send_json(200, _completion_payload("Voici une réponse cassée { invalid json", model))
+            return
+
+        if mode == "accented_names" and call_type == "schema":
+            accented_schema = {
+                "tables": [
+                    {
+                        "name": "Vêtements",
+                        "fields": [
+                            {"name": "date de dépôt", "type": "date", "required": True},
+                            {"name": "total TTC", "type": "number", "required": True},
+                            {"name": "3ème-niveau", "type": "text", "required": False},
+                        ],
+                    },
+                    {
+                        "name": "Clients",
+                        "fields": [
+                            {"name": "Prénom & Nom", "type": "text", "required": True},
+                            {"name": "email", "type": "email", "required": False},
+                        ],
+                    },
+                ],
+                "relations": [],
+            }
+            self._send_json(200, _completion_payload(json.dumps(accented_schema, ensure_ascii=False), model))
+            return
+
+        if mode == "colliding_names" and call_type == "schema":
+            colliding_schema = {
+                "tables": [
+                    {
+                        "name": "Articles",
+                        "fields": [
+                            {"name": "Café", "type": "text", "required": True},
+                            {"name": "Cafe", "type": "text", "required": False},
+                        ],
+                    }
+                ],
+                "relations": [],
+            }
+            self._send_json(200, _completion_payload(json.dumps(colliding_schema, ensure_ascii=False), model))
+            return
+
+        if mode == "empty_name" and call_type == "schema":
+            empty_schema = {
+                "tables": [
+                    {
+                        "name": "Articles",
+                        "fields": [
+                            {"name": "!!!", "type": "text", "required": True},
+                        ],
+                    }
+                ],
+                "relations": [],
+            }
+            self._send_json(200, _completion_payload(json.dumps(empty_schema, ensure_ascii=False), model))
+            return
+
+        if mode == "reserved_id_field" and call_type == "schema":
+            reserved_schema = {
+                "tables": [
+                    {
+                        "name": "Articles",
+                        "fields": [
+                            {"name": "id", "type": "text", "required": True},
+                            {"name": "created_at", "type": "datetime", "required": False},
+                            {"name": "libelle", "type": "text", "required": True},
+                        ],
+                    }
+                ],
+                "relations": [],
+            }
+            self._send_json(200, _completion_payload(json.dumps(reserved_schema, ensure_ascii=False), model))
             return
 
         if mode == "bad_section_type" and call_type == "interface":
@@ -181,7 +260,10 @@ class FakeAIHandler(BaseHTTPRequestHandler):
             return
 
         if call_type in ("schema", "interface", "workflows"):
-            fixture = _load_fixture(call_type)
+            if fixture_prefix and (FIXTURES_DIR / f"{fixture_prefix}_{call_type}.json").exists():
+                fixture = _load_fixture(f"{fixture_prefix}_{call_type}")
+            else:
+                fixture = _load_fixture(call_type)
             self._send_json(200, _completion_payload(json.dumps(fixture, ensure_ascii=False), model))
             return
 

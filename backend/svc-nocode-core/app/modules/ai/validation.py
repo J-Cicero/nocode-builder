@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
@@ -12,6 +13,7 @@ from app.modules.schema.models import FieldType, RelationType
 from app.modules.workflow_engine.models import TypeEtape
 
 SNAKE_CASE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+MAX_IDENTIFIER_LEN = 63
 
 ALLOWED_FIELD_TYPES: frozenset[str] = frozenset(e.value for e in FieldType)
 ALLOWED_RELATION_TYPES: frozenset[str] = frozenset(e.value for e in RelationType)
@@ -23,6 +25,13 @@ RESERVED_TABLE_NAMES: frozenset[str] = frozenset(
     {
         "user",
         "users",
+        "auth",
+        "health",
+        "docs",
+        "openapi",
+        "config",
+        "me",
+        "app_auth_users",
         "admin",
         "system",
         "select",
@@ -137,21 +146,77 @@ def format_validation_errors(exc: Exception) -> list[str]:
     return [str(exc)]
 
 
+def normalize_identifier(raw: str, kind: str = "field") -> str:
+    """Normalize an AI-generated table, field, or relation key name into safe snake_case.
+
+    Rules (Lot 9 Partie 1):
+    - lowercase
+    - strip accents (NFKD -> ASCII)
+    - spaces and hyphens -> underscore
+    - remove all other non-[a-z0-9_] characters
+    - collapse consecutive underscores and trim leading/trailing underscores
+    - prefix 't_' (table) or 'f_' (field/relation_key) if starting with a digit
+    - reject empty result, length > 63, or reserved names
+    """
+    if kind not in {"table", "field", "relation_key"}:
+        raise ValueError(f"Type d'identifiant inconnu : {kind!r}")
+    if not isinstance(raw, str):
+        raise ValueError(f"Le nom de {kind} doit être une chaîne de caractères.")
+
+    ascii_text = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode("ascii")
+    cleaned = ascii_text.lower()
+    cleaned = re.sub(r"[\s\-]+", "_", cleaned)
+    cleaned = re.sub(r"[^a-z0-9_]", "", cleaned)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
+
+    if not cleaned:
+        raise ValueError(f"Le nom de {kind} '{raw}' est vide après normalisation.")
+
+    if cleaned[0].isdigit():
+        prefix = "t_" if kind == "table" else "f_"
+        cleaned = f"{prefix}{cleaned}"
+
+    if len(cleaned) > MAX_IDENTIFIER_LEN:
+        raise ValueError(
+            f"Le nom de {kind} '{cleaned}' (depuis '{raw}') dépasse {MAX_IDENTIFIER_LEN} caractères ({len(cleaned)})."
+        )
+
+    if not SNAKE_CASE_RE.match(cleaned):
+        raise ValueError(f"Le nom de {kind} '{cleaned}' (depuis '{raw}') n'est pas en snake_case valide.")
+
+    if kind == "table" and cleaned in RESERVED_TABLE_NAMES:
+        raise ValueError(f"Le nom de table '{cleaned}' (depuis '{raw}') est réservé.")
+    if kind == "field" and cleaned in RESERVED_FIELD_NAMES:
+        raise ValueError(f"Le nom de champ '{cleaned}' (depuis '{raw}') est réservé.")
+
+    return cleaned
+
+
 class ValidatedField(BaseModel):
     name: str
+    label: str | None = None
     type: str
     required: bool = False
     unique: bool = False
     default: Any = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_label_and_normalize(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            raw_name = data.get("name")
+            if isinstance(raw_name, str):
+                updated = dict(data)
+                if not updated.get("label"):
+                    updated["label"] = raw_name.strip() or raw_name
+                updated["name"] = normalize_identifier(raw_name, "field")
+                return updated
+        return data
+
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str) -> str:
-        if not SNAKE_CASE_RE.match(value):
-            raise ValueError(f"Le nom de champ '{value}' doit être en snake_case.")
-        if value in RESERVED_FIELD_NAMES:
-            raise ValueError(f"Le nom de champ '{value}' est réservé.")
-        return value
+        return normalize_identifier(value, "field")
 
     @field_validator("type")
     @classmethod
@@ -169,22 +234,35 @@ class ValidatedTable(BaseModel):
     display_name: str | None = None
     fields: list[ValidatedField] = Field(..., min_length=1)
 
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_display_name_and_normalize(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            raw_name = data.get("name")
+            if isinstance(raw_name, str):
+                updated = dict(data)
+                if not updated.get("display_name"):
+                    updated["display_name"] = raw_name.strip() or raw_name
+                updated["name"] = normalize_identifier(raw_name, "table")
+                return updated
+        return data
+
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str) -> str:
-        if not SNAKE_CASE_RE.match(value):
-            raise ValueError(f"Le nom de table '{value}' doit être en snake_case.")
-        if value in RESERVED_TABLE_NAMES:
-            raise ValueError(f"Le nom de table '{value}' est réservé.")
-        return value
+        return normalize_identifier(value, "table")
 
     @model_validator(mode="after")
     def validate_unique_fields(self) -> ValidatedTable:
-        seen: set[str] = set()
+        seen: dict[str, str] = {}
         for f in self.fields:
+            orig = f.label or f.name
             if f.name in seen:
-                raise ValueError(f"Champ en double '{f.name}' dans la table '{self.name}'.")
-            seen.add(f.name)
+                raise ValueError(
+                    f"Collision de noms de champs après normalisation dans la table '{self.name}' : "
+                    f"'{seen[f.name]}' et '{orig}' donnent tous les deux '{f.name}'."
+                )
+            seen[f.name] = orig
         return self
 
 
@@ -196,6 +274,16 @@ class ValidatedRelation(BaseModel):
     description: str | None = None
     source_key: str = "id"
     target_key: str = "id"
+
+    @field_validator("from_table", "to_table")
+    @classmethod
+    def normalize_table_refs(cls, value: str) -> str:
+        return normalize_identifier(value, "table")
+
+    @field_validator("source_key", "target_key")
+    @classmethod
+    def normalize_keys(cls, value: str) -> str:
+        return normalize_identifier(value, "relation_key")
 
     @field_validator("type")
     @classmethod
@@ -214,11 +302,16 @@ class ValidatedSchemaOutput(BaseModel):
 
     @model_validator(mode="after")
     def validate_tables_and_relations(self) -> ValidatedSchemaOutput:
-        table_names: set[str] = set()
+        seen_tables: dict[str, str] = {}
         for t in self.tables:
-            if t.name in table_names:
-                raise ValueError(f"Table en double '{t.name}'.")
-            table_names.add(t.name)
+            orig = t.display_name or t.name
+            if t.name in seen_tables:
+                raise ValueError(
+                    f"Collision de noms de tables après normalisation : "
+                    f"'{seen_tables[t.name]}' et '{orig}' donnent toutes les deux '{t.name}'."
+                )
+            seen_tables[t.name] = orig
+        table_names = set(seen_tables.keys())
         for rel in self.relations:
             if rel.from_table not in table_names:
                 raise ValueError(f"La relation référence une table source inconnue '{rel.from_table}'.")

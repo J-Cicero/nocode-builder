@@ -1,0 +1,67 @@
+{
+  "tables": [
+    {
+      "name": "Clients",
+      "display_name": "Clients",
+      "fields": [
+        {"name": "nom", "type": "text", "required": true},
+        {"name": "téléphone", "type": "text", "required": true},
+        {"name": "email", "type": "email", "required": false}
+      ]
+    },
+    {
+      "name": "Vêtements",
+      "display_name": "Vêtements",
+      "fields": [
+        {"name": "libelle", "type": "text", "required": true},
+        {"name": "categorie", "type": "text", "required": true},
+        {"name": "couleur", "type": "text", "required": false}
+      ]
+    },
+    {
+      "name": "Commandes",
+      "display_name": "Commandes",
+      "fields": [
+        {"name": "numero", "type": "text", "required": true, "unique": true},
+        {"name": "statut", "type": "text", "required": true},
+        {"name": "montant total", "type": "number", "required": true},
+        {"name": "client_id", "type": "text", "required": true}
+      ]
+    },
+    {
+      "name": "commande_vetements",
+      "display_name": "Lignes de commande",
+      "fields": [
+        {"name": "commande_id", "type": "text", "required": true},
+        {"name": "vetement_id", "type": "text", "required": true},
+        {"name": "quantite", "type": "number", "required": true}
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "from_table": "Commandes",
+      "to_table": "Clients",
+      "type": "many_to_one",
+      "name": "commande_client",
+      "source_key": "client_id",
+      "target_key": "id"
+    },
+    {
+      "from_table": "commande_vetements",
+      "to_table": "Commandes",
+      "type": "many_to_one",
+      "name": "ligne_commande",
+      "source_key": "commande_id",
+      "target_key": "id"
+    },
+    {
+      "from_table": "commande_vetements",
+      "to_table": "Vêtements",
+      "type": "many_to_one",
+      "name": "ligne_vetement",
+      "source_key": "vetement_id",
+      "target_key": "id"
+    }
+  ]
+}

@@ -500,4 +500,96 @@ if check_storage_and_compose "$GEN_ENGINE" "$TMP_DIR/bad_tmp.py" "$STOR_FILE" >/
 fi
 echo "[static:storage_and_compose_selftest] /tmp et SECRET_KEY:-default témoins détectés | PASS"
 
+# 15. Tests unitaires de normalize_identifier (>= 12 cas : accents, majuscules, espaces, tirets, emoji, chiffre initial, mot réservé, vide, collision, 63 et 64 caractères, déjà valide)
+env -i PATH="$PATH" HOME="${HOME:-}" SYSTEMROOT="${SYSTEMROOT:-}" \
+  SECRET_KEY="static-check-ephemeral-secret-key-32-chars" \
+  "$CAT_PY" - "$ROOT_DIR" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "backend" / "svc-nocode-core"))
+
+from app.modules.ai.validation import ValidatedSchemaOutput, normalize_identifier
+
+# 1. Accents
+assert normalize_identifier("Vêtements", "table") == "vetements"
+# 2. Majuscules
+assert normalize_identifier("CLIENTS", "table") == "clients"
+# 3. Espaces
+assert normalize_identifier("date de dépôt", "field") == "date_de_depot"
+# 4. Tirets et underscores multiples
+assert normalize_identifier("sous--catégorie___principale", "field") == "sous_categorie_principale"
+# 5. Emoji & ponctuation supprimés
+assert normalize_identifier("Prix 💰 TTC!", "field") == "prix_ttc"
+# 6. Chiffre en tête (table -> t_, field -> f_)
+assert normalize_identifier("2026 commandes", "table") == "t_2026_commandes"
+assert normalize_identifier("3ème niveau", "field") == "f_3eme_niveau"
+# 7. Déjà valide inchangé
+assert normalize_identifier("montant_total", "field") == "montant_total"
+# 8. Exactement 63 caractères -> accepté
+ok_63 = "a" * 63
+assert normalize_identifier(ok_63, "field") == ok_63
+# 9. 64 caractères -> rejeté
+try:
+    normalize_identifier("a" * 64, "field")
+    raise AssertionError("64 chars aurait dû échouer")
+except ValueError:
+    pass
+# 10. Mot réservé (table et champ) -> rejeté
+for bad, kind in (("users", "table"), ("auth", "table"), ("id", "field"), ("created_at", "field"), ("select", "field")):
+    try:
+        normalize_identifier(bad, kind)
+        raise AssertionError(f"{bad} ({kind}) aurait dû échouer")
+    except ValueError:
+        pass
+# 11. Vide après normalisation -> rejeté
+for empty in ("", "   ", "!!!", "🚀✨"):
+    try:
+        normalize_identifier(empty, "field")
+        raise AssertionError(f"{empty!r} aurait dû échouer")
+    except ValueError:
+        pass
+# 12. Collision après normalisation -> rejetée avec les deux noms d'origine cités
+try:
+    ValidatedSchemaOutput.model_validate(
+        {
+            "tables": [
+                {
+                    "name": "Articles",
+                    "fields": [
+                        {"name": "Café", "type": "text", "required": True},
+                        {"name": "Cafe", "type": "text", "required": False},
+                    ],
+                }
+            ]
+        }
+    )
+    raise AssertionError("Collision Café/Cafe aurait dû échouer")
+except Exception as exc:
+    msg = str(exc)
+    assert "Café" in msg and "Cafe" in msg, f"Message collision incomplet: {msg}"
+
+# 13. Relation_key accepte 'id' et normalise les clés accentuées
+assert normalize_identifier("id", "relation_key") == "id"
+assert normalize_identifier("Client ID", "relation_key") == "client_id"
+
+# 14. Conservation du libellé d'origine dans display_name / label
+out = ValidatedSchemaOutput.model_validate(
+    {
+        "tables": [
+            {
+                "name": "Vêtements",
+                "fields": [{"name": "date de dépôt", "type": "date", "required": True}],
+            }
+        ]
+    }
+)
+assert out.tables[0].name == "vetements"
+assert out.tables[0].display_name == "Vêtements"
+assert out.tables[0].fields[0].name == "date_de_depot"
+assert out.tables[0].fields[0].label == "date de dépôt"
+PY
+echo "[static:normalize_identifier_unit] 14 cas unitaires normalize_identifier + collisions | PASS"
+
 echo "=== RESULTAT STATIC_CHECKS: 100% PASS ==="
