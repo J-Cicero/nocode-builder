@@ -64,9 +64,8 @@
             "title": "Métriques clés",
             "config": {
               "stats": [
-                {"label": "Utilisateurs Actifs", "value": "1,420", "change": "+12%"},
-                {"label": "Revenu Mensuel (MRR)", "value": "18,500 €", "change": "+8%"},
-                {"label": "Taux de Rétention", "value": "96.4%", "change": "+1.2%"}
+                {"label": "Organisations", "metric": "count", "table": "organizations"},
+                {"label": "Abonnements", "metric": "count", "table": "subscriptions"}
               ]
             }
           },
@@ -76,7 +75,12 @@
             "title": "Derniers Abonnements",
             "connecte_a": "subscriptions",
             "config": {
-              "columns": ["Client", "Plan", "Statut", "Date"],
+              "columns": [
+                {"field": "client_name", "label": "Client"},
+                {"field": "plan_name", "label": "Plan"},
+                {"field": "status", "label": "Statut"},
+                {"field": "started_at", "label": "Date"}
+              ],
               "table": "subscriptions"
             }
           }
@@ -109,7 +113,8 @@
               "table": "organizations",
               "fields": [
                 {"name": "org_name", "label": "Nom de l’entreprise", "type": "text"},
-                {"name": "billing_email", "label": "Email de facturation", "type": "email"}
+                {"name": "billing_email", "label": "Email de facturation", "type": "email"},
+                {"name": "plan_tier", "label": "Formule", "type": "text"}
               ]
             }
           }

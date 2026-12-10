@@ -137,3 +137,14 @@ Ce document recense, pour chacun des **10 types de sections** présents dans la 
 5. **`mobile-card-list` (`items` vs `card_fields`/`table`)** : `portal-user/MobileCardListSection.jsx` lit `config.items` (`title`/`name`, `description`) et ignore `config.title`, `config.table` et `config.card_fields` spécifiés par `prompts.py`.
 6. **Emplacement de `title` et `table`** : `prompts.py` place souvent `title` dans `config` ET sur la section, tandis que les templates serveur placent parfois `title` uniquement sur la section (hors `config`) et `table` à la fois dans `config.table` et `section.connecte_a`.
 7. **`preview_renderer.py` désynchronisé** : ne gère ni `text-section`, ni les 3 types mobiles (`mobile-header`, `mobile-card-list`, `bottom-nav`), et suppose que `navbar.links` contient uniquement des objets (pas de chaînes).
+
+---
+
+## Évolutions Lot 7 (export web connecté à l'API)
+
+- **`public/config.json`** : fichier externe `{"apiUrl": "http://localhost:8000"}` lu au démarrage sans rebuild (validation `http://`/`https://` sans identifiants ni fragment, retrait du `/` final).
+- **`connected_to`** dans `site.config.json` : objet structuré `{"table": "<nom>", "fields": [{"name", "label", "type", "required"}]}` (ou `{"table": "<nom>", "missing": true, "fields": []}` si table introuvable, avec warning).
+- **`data-table.columns`** : format officiel `[{"field": "<champ_sql>", "label": "<libellé>"}]` ; les 3 templates serveur sont alignés sur ce format. L'ancien format (liste de chaînes) est ignoré pour le mapping avec warning et repli vers les colonnes du schéma (5 max + `+N colonnes`).
+- **`form.fields`** : chaque `name` est vérifié contre les champs réels de la table ; champ inconnu omis avec warning ; si aucun champ valide, repli vers tous les champs non techniques (obligatoires d'abord).
+- **`stats-row.stats`** : supporte `{"label", "metric": "count", "table"}` (total API) et `{"label", "value", "sample": true}` (badge visible « valeur d'exemple ») ; métrique inconnue ignorée avec warning. Les 3 templates utilisent `metric: "count"`.
+- **Chemins réservés** : toute page utilisateur sur `/login`, `/register` ou `/logout` est préfixée (`/app/...`) avec warning ; les pages intégrées `#/login` et `#/register` sont fournies par le runtime.

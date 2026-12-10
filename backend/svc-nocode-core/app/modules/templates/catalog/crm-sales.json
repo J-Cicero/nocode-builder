@@ -64,9 +64,8 @@
             "title": "Indicateurs de Vente",
             "config": {
               "stats": [
-                {"label": "Prospects Qualifiés", "value": "84", "change": "+5"},
-                {"label": "Opportunités en cours", "value": "42,000 €", "change": "+15%"},
-                {"label": "Taux de conversion", "value": "24%", "change": "+3%"}
+                {"label": "Sociétés", "metric": "count", "table": "companies"},
+                {"label": "Prospects", "metric": "count", "table": "leads"}
               ]
             }
           },
@@ -76,7 +75,12 @@
             "title": "Répertoire des Contacts",
             "connecte_a": "leads",
             "config": {
-              "columns": ["Nom", "Société", "Email", "Statut Commercial"],
+              "columns": [
+                {"field": "full_name", "label": "Nom"},
+                {"field": "email", "label": "Email"},
+                {"field": "stage", "label": "Statut Commercial"},
+                {"field": "deal_value", "label": "Valeur"}
+              ],
               "table": "leads"
             }
           }
@@ -108,10 +112,11 @@
             "config": {
               "table": "leads",
               "fields": [
-                {"name": "name", "label": "Nom complet", "type": "text"},
-                {"name": "company", "label": "Entreprise", "type": "text"},
+                {"name": "company_id", "label": "Société (UUID)", "type": "text"},
+                {"name": "full_name", "label": "Nom complet", "type": "text"},
                 {"name": "email", "label": "Adresse Email", "type": "email"},
-                {"name": "phone", "label": "Téléphone", "type": "tel"}
+                {"name": "phone", "label": "Téléphone", "type": "text"},
+                {"name": "stage", "label": "Statut commercial", "type": "text"}
               ]
             }
           }

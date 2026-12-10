@@ -247,7 +247,7 @@ class GeneratorEngine:
             if interface:
                 pages = await page_repo.get_by_interface_id(interface.tracking_id)
                 if pages:
-                    await self._generate_frontend(temp_dir, pages, comp_repo, section_repo, tables)
+                    await self._generate_frontend(temp_dir, pages, comp_repo, section_repo, tables, fields_by_table, fk_map)
 
             # Compresse en ZIP
             zip_path = await self._create_zip(temp_dir)
@@ -1148,7 +1148,16 @@ bcrypt==5.0.0
         used.add(candidate)
         return candidate
 
-    async def _generate_frontend(self, base: str, pages: list, comp_repo, section_repo, tables: list):
+    async def _generate_frontend(
+        self,
+        base: str,
+        pages: list,
+        comp_repo,
+        section_repo,
+        tables: list,
+        fields_by_table: dict | None = None,
+        fk_map: dict | None = None,
+    ):
         front_dir = Path(base) / "frontend"
         shutil.copytree(
             WEB_RUNTIME_DIR,
@@ -1165,6 +1174,14 @@ bcrypt==5.0.0
         else:
             pages_dir.mkdir(parents=True, exist_ok=True)
 
+        # Écrire public/config.json (modifiable sans rebuild)
+        public_dir = front_dir / "public"
+        public_dir.mkdir(parents=True, exist_ok=True)
+        (public_dir / "config.json").write_text(
+            json.dumps({"apiUrl": "http://localhost:8000"}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
         # Charger les métadonnées du projet
         project = await ProjectRepository(self.db).get_by_tracking_id(self.project_id)
         project_name = project.name if project and getattr(project, "name", None) else "Application Web"
@@ -1179,11 +1196,38 @@ bcrypt==5.0.0
         pkg_data["name"] = self._sanitize_npm_name(project_slug)
         pkg_path.write_text(json.dumps(pkg_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
+        # Construire l'index des tables et de leurs champs réels depuis le schéma
+        fk_map = fk_map or {}
+        schema_by_table: dict[str, list[dict]] = {}
+        for table in tables:
+            tname = safe_identifier(table.name, "table")
+            raw_fields = (
+                fields_by_table[table.tracking_id]
+                if fields_by_table and table.tracking_id in fields_by_table
+                else await self.field_repo.get_all_by_table(table.tracking_id)
+            )
+            serialized_fields: list[dict] = []
+            for fld in raw_fields:
+                fname = safe_identifier(fld.name, "field")
+                ftype = fld.type.value if hasattr(fld.type, "value") else str(fld.type)
+                is_fk = (tname, fname) in fk_map
+                serialized_fields.append(
+                    {
+                        "name": fname,
+                        "label": fld.display_name or fname.replace("_", " ").title(),
+                        "type": "uuid" if is_fk else ftype,
+                        "required": bool(fld.required),
+                    }
+                )
+            schema_by_table[tname] = serialized_fields
+
         sorted_pages = sorted(pages, key=lambda item: getattr(item, "ordre", 0) or 0)
         site_pages: list[dict] = []
         page_entries: list[tuple[int, str]] = []
         used_names: set[str] = set()
         unsupported_seen: list[str] = []
+        extra_warnings: list[str] = []
+        reserved_paths = {"/login", "/register", "/logout"}
 
         for idx, page in enumerate(sorted_pages):
             raw_sections = await section_repo.get_by_page_id(page.tracking_id)
@@ -1194,17 +1238,134 @@ bcrypt==5.0.0
                 sec_type = section.type.value if hasattr(section.type, "value") else str(section.type)
                 if sec_type not in SUPPORTED_WEB_SECTIONS and sec_type not in unsupported_seen:
                     unsupported_seen.append(sec_type)
+
+                sec_config = dict(section.config) if isinstance(section.config, dict) else {}
+                sec_label = section.title or sec_config.get("title") or sec_type
+
+                # Résolution de la table connectée
+                raw_table = section.connecte_a or sec_config.get("table")
+                connected_obj = None
+                if isinstance(raw_table, str) and raw_table.strip():
+                    t_key = raw_table.strip()
+                    if t_key in schema_by_table:
+                        connected_obj = {
+                            "table": t_key,
+                            "fields": schema_by_table[t_key],
+                        }
+                    else:
+                        connected_obj = {
+                            "table": t_key,
+                            "missing": True,
+                            "fields": [],
+                        }
+                        extra_warnings.append(f"section '{sec_label}' : table '{t_key}' introuvable")
+
+                # 1.3 data-table : nouveau format columns [{"field", "label"}] vs ancien format [str]
+                if sec_type == "data-table":
+                    raw_cols = sec_config.get("columns")
+                    if isinstance(raw_cols, list) and len(raw_cols) > 0:
+                        if all(isinstance(c, str) for c in raw_cols):
+                            sec_config["columns"] = []
+                            sec_config["legacy_columns_ignored"] = True
+                            extra_warnings.append(
+                                f"section '{sec_label}' : format de colonnes obsolète (liste de chaînes), colonnes du schéma utilisées"
+                            )
+                        else:
+                            valid_names = {f["name"] for f in (connected_obj["fields"] if connected_obj else [])}
+                            normalized_cols = []
+                            for c in raw_cols:
+                                if isinstance(c, dict) and isinstance(c.get("field"), str):
+                                    cf = c["field"].strip()
+                                    if not valid_names or cf in valid_names:
+                                        normalized_cols.append(
+                                            {"field": cf, "label": str(c.get("label") or cf)}
+                                        )
+                                    else:
+                                        extra_warnings.append(
+                                            f"section '{sec_label}' : colonne '{cf}' introuvable dans la table (ignorée)"
+                                        )
+                            sec_config["columns"] = normalized_cols
+
+                # 1.4 form : validation de form.fields contre les champs réels de la table
+                if sec_type == "form" and connected_obj and not connected_obj.get("missing"):
+                    table_fields = connected_obj["fields"]
+                    field_by_name = {f["name"]: f for f in table_fields}
+                    raw_fields = sec_config.get("fields")
+                    valid_form_fields: list[dict] = []
+                    if isinstance(raw_fields, list):
+                        for fitem in raw_fields:
+                            if isinstance(fitem, dict) and isinstance(fitem.get("name"), str):
+                                fn = fitem["name"].strip()
+                                if fn in field_by_name:
+                                    schema_f = field_by_name[fn]
+                                    valid_form_fields.append(
+                                        {
+                                            "name": fn,
+                                            "label": str(fitem.get("label") or schema_f["label"]),
+                                            "type": schema_f["type"],
+                                            "required": bool(schema_f["required"]),
+                                            "placeholder": str(fitem.get("placeholder") or ""),
+                                        }
+                                    )
+                                else:
+                                    extra_warnings.append(
+                                        f"section '{sec_label}' : champ de formulaire '{fn}' inconnu dans la table '{connected_obj['table']}' (omis)"
+                                    )
+                    if not valid_form_fields:
+                        ordered = sorted(table_fields, key=lambda x: (not x["required"], x["name"]))
+                        valid_form_fields = [
+                            {
+                                "name": f["name"],
+                                "label": f["label"],
+                                "type": f["type"],
+                                "required": bool(f["required"]),
+                                "placeholder": "",
+                            }
+                            for f in ordered
+                        ]
+                    sec_config["fields"] = valid_form_fields
+
+                # Partie 4 stats-row : validation des métriques
+                if sec_type == "stats-row" and isinstance(sec_config.get("stats"), list):
+                    valid_stats = []
+                    for st in sec_config["stats"]:
+                        if not isinstance(st, dict):
+                            valid_stats.append(st)
+                            continue
+                        metric = st.get("metric")
+                        if metric is not None and metric != "count":
+                            extra_warnings.append(
+                                f"section '{sec_label}' : métrique '{metric}' inconnue (ignorée)"
+                            )
+                            continue
+                        if metric == "count":
+                            st_table = st.get("table")
+                            if not isinstance(st_table, str) or st_table not in schema_by_table:
+                                extra_warnings.append(
+                                    f"section '{sec_label}' : table '{st_table}' introuvable"
+                                )
+                                continue
+                        valid_stats.append(st)
+                    sec_config["stats"] = valid_stats
+
                 serialized_sections.append(
                     {
                         "type": sec_type,
                         "title": section.title,
-                        "config": section.config if isinstance(section.config, dict) else {},
+                        "config": sec_config,
                         "styles": section.styles if isinstance(getattr(section, "styles", None), dict) else {},
-                        "connected_to": section.connecte_a,
+                        "connected_to": connected_obj,
                     }
                 )
 
             page_path = (page.chemin or "").strip() or ("/" if idx == 0 else f"/page-{idx + 1}")
+            if page_path.lower() in reserved_paths:
+                prefixed = f"/app{page_path.lower()}"
+                extra_warnings.append(
+                    f"page '{page.nom or page_path}' : chemin réservé '{page_path}' préfixé en '{prefixed}'"
+                )
+                page_path = prefixed
+
             site_pages.append(
                 {
                     "name": page.nom or f"Page {idx + 1}",
@@ -1240,6 +1401,7 @@ bcrypt==5.0.0
         # Écrire src/site.config.json via json.dumps
         site_config = {
             "name": project_name,
+            "slug": self._sanitize_npm_name(project_slug),
             "theme": project_theme,
             "pages": site_pages,
         }
@@ -1248,13 +1410,13 @@ bcrypt==5.0.0
             encoding="utf-8",
         )
 
-        # Avertissements pour sections non prises en charge dans l'export web
-        self.warnings = [f"web: section '{sec_type}' non rendue" for sec_type in unsupported_seen]
+        # Avertissements (sections non supportées + tables/colonnes/champs/chemins/métriques)
+        self.warnings = [f"web: section '{sec_type}' non rendue" for sec_type in unsupported_seen] + extra_warnings
         if self.warnings:
             notes_lines = [
                 "# Notes d'export web",
                 "",
-                "Les types de sections suivants ne sont pas pris en charge dans l'export web statique :",
+                "Avertissements détectés lors de la génération de l'export web :",
                 "",
             ] + [f"- {w}" for w in self.warnings]
             (front_dir / "EXPORT_NOTES.md").write_text("\n".join(notes_lines) + "\n", encoding="utf-8")

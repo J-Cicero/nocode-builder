@@ -105,7 +105,12 @@
             "title": "Historique des Commandes",
             "connecte_a": "orders",
             "config": {
-              "columns": ["Numéro Commande", "Client", "Total TTC", "État Livraison"],
+              "columns": [
+                {"field": "order_number", "label": "Numéro Commande"},
+                {"field": "customer_name", "label": "Client"},
+                {"field": "total_ttc", "label": "Total TTC"},
+                {"field": "delivery_status", "label": "État Livraison"}
+              ],
               "table": "orders"
             }
           }
