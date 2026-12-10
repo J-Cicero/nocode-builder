@@ -130,3 +130,21 @@ Les points suivants ont été constatés lors de l'audit et consignés ici **san
   - `email-validator==2.3.0` (publiée le `2025-08-26T13:09:05Z`)
   - `PyJWT==2.15.1` (publiée le `2026-09-28T18:40:41Z`)
   - `bcrypt==5.0.0` (publiée le `2025-09-25T19:49:05Z`)
+
+## Lot 7 — Frontend exporté connecté à l'API
+
+- **Nouvelles dépendances de développement ajoutées dans `web_runtime/package.json`** (versions exactes sans `^`/`~`, toutes publiées depuis au moins 14 jours au 10/12/2026) :
+  - `@testing-library/react`: `16.3.3` (publiée le `2026-08-27T17:41:18.735Z`)
+  - `@testing-library/user-event`: `14.6.13` (publiée le `2026-11-18T23:59:54.641Z`)
+  - `jsdom`: `31.0.1` (publiée le `2026-11-13T06:36:48.104Z`)
+  - Aucune dépendance d'exécution ajoutée (toujours uniquement `react`, `react-dom`, `react-router-dom`).
+
+### Checklist de vérification manuelle en navigateur réel (Lot 7 — étape f)
+
+1. **Démarrer le backend exporté** (ex. `e-commerce`) avec `DATABASE_URL`, `SECRET_KEY` (≥ 32 car.) et `CORS_ORIGINS=http://localhost:4173,http://127.0.0.1:4173` sur `http://127.0.0.1:8000`.
+2. **Construire et servir le frontend exporté** : dans `frontend/`, vérifier `public/config.json` (`{"apiUrl": "http://127.0.0.1:8000"}`), puis exécuter `npm ci && npm run build && npx vite preview --host 127.0.0.1 --port 4173`.
+3. **Inscription (`#/register`)** : ouvrir `http://127.0.0.1:4173/#/register`, créer un compte (email valide + mot de passe ≥ 8 car.) ; vérifier la redirection vers `#/login` et qu'un mot de passe trop court affiche une erreur sous le champ.
+4. **Connexion (`#/login`)** : se connecter avec le compte créé ; vérifier la redirection vers `#/`, la présence du bouton **Déconnexion** dans la barre de navigation, et l'absence du jeton dans l'URL, le DOM et la console navigateur.
+5. **Création d'une ligne & rechargement** : soumettre un formulaire connecté (ex. `organizations` ou `products`), vérifier le message de succès, la remise à zéro du formulaire et l'apparition immédiate de la ligne dans la liste/table ; recharger la page (`F5`) et vérifier que la session (`sessionStorage`) et la ligne persistent.
+6. **Déconnexion** : cliquer sur **Déconnexion** dans la barre de navigation ; vérifier la redirection vers `#/login` et l'effacement du jeton dans `sessionStorage`.
+7. **Expiration de session** : se reconnecter, corrompre/expirer le jeton dans `sessionStorage` puis recharger ou paginer une liste ; vérifier l'effacement automatique du jeton et la redirection vers `#/login` avec retour à la page d'origine après reconnexion.

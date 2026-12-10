@@ -1,7 +1,7 @@
 /**
  * Client API sans dépendance pour l'application web exportée.
  * Utilise uniquement fetch natif (injectable pour les tests), AbortController (timeout 15s)
- * et un stockage de jeton en mémoire + sessionStorage (jamais localStorage, URL, DOM ou console).
+ * et un stockage de jeton en mémoire + sessionStorage uniquement (jamais dans URL, DOM ou console).
  */
 
 const DEFAULT_TIMEOUT_MS = 15000;

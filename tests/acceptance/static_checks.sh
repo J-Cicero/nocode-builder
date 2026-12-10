@@ -390,4 +390,75 @@ if check_safe_identifier_only "$TMP_DIR/bad_gen_names.py" >/dev/null 2>&1; then
 fi
 echo "[static:safe_identifier_selftest] Interpolation directe table.name témoin détectée | PASS"
 
+# 12. Aucun appel fetch hors api.js dans web_runtime/src (hors fichiers *.test.*) + auto-test
+check_no_fetch_outside_api() {
+  local target_dir="$1"
+  "$VENV_PY" - "$target_dir" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+hits = []
+for f in sorted(root.rglob("*")):
+    if not f.is_file() or f.suffix not in {".js", ".jsx", ".ts", ".tsx"}:
+        continue
+    if f.name == "api.js" or ".test." in f.name:
+        continue
+    txt = f.read_text(encoding="utf-8", errors="replace")
+    if re.search(r"\bfetch\s*\(", txt):
+        hits.append(str(f))
+if hits:
+    print(f"Appel fetch() hors api.js détecté: {hits}")
+    sys.exit(1)
+PY
+}
+
+check_no_fetch_outside_api "$WEB_RT_DIR/src"
+echo "[static:no_fetch_outside_api] 0 appel fetch() hors api.js dans web_runtime/src | PASS"
+
+mkdir -p "$TMP_DIR/bad_fetch"
+cat > "$TMP_DIR/bad_fetch/Comp.jsx" <<'EOF'
+export function Comp() { return fetch('/api/items'); }
+EOF
+if check_no_fetch_outside_api "$TMP_DIR/bad_fetch" >/dev/null 2>&1; then
+  echo "[static:no_fetch_outside_api_selftest] FAIL: fetch() témoin hors api.js non détecté"
+  exit 1
+fi
+echo "[static:no_fetch_outside_api_selftest] fetch() témoin hors api.js détecté | PASS"
+
+# 13. Aucun console.log/warn/error de jeton ou mot de passe, ni localStorage dans web_runtime/src + auto-test
+check_no_secret_logs_or_localstorage() {
+  local target_dir="$1"
+  "$VENV_PY" - "$target_dir" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+hits = []
+for f in sorted(root.rglob("*")):
+    if not f.is_file() or f.suffix not in {".js", ".jsx", ".ts", ".tsx"}:
+        continue
+    if ".test." in f.name:
+        continue
+    txt = f.read_text(encoding="utf-8", errors="replace")
+    if "localStorage" in txt:
+        hits.append(f"{f}: localStorage interdit")
+    for idx, line in enumerate(txt.splitlines(), start=1):
+        if re.search(r"console\.(log|info|debug|warn|error)\s*\([^)]*(token|password|passwd|secret)", line, re.IGNORECASE):
+            hits.append(f"{f}:{idx}: console log sensible")
+if hits:
+    print("; ".join(hits))
+    sys.exit(1)
+PY
+}
+
+check_no_secret_logs_or_localstorage "$WEB_RT_DIR/src"
+echo "[static:no_secret_logs_localstorage] 0 console.log(token/password) et 0 localStorage dans web_runtime/src | PASS"
+
+mkdir -p "$TMP_DIR/bad_secret_log"
+cat > "$TMP_DIR/bad_secret_log/Leak.js" <<'EOF'
+export function leak(token) { console.log("jwt", token); }
+EOF
+if check_no_secret_logs_or_localstorage "$TMP_DIR/bad_secret_log" >/dev/null 2>&1; then
+  echo "[static:no_secret_logs_selftest] FAIL: console.log(token) témoin non détecté"
+  exit 1
+fi
+echo "[static:no_secret_logs_selftest] console.log(token) témoin détecté | PASS"
+
 echo "=== RESULTAT STATIC_CHECKS: 100% PASS ==="
