@@ -32,7 +32,7 @@ def http_req(method: str, url: str, body=None, headers: dict[str, str] | None = 
 def check_zip_hygiene(zpath: Path) -> None:
     forbidden_parts = {".env", "node_modules", "dist", "__pycache__", ".git", ".venv"}
     hex32_re = re.compile(r"\b[0-9a-fA-F]{32,}\b")
-    secret_assign_re = re.compile(r"SECRET_KEY\s*=\s*\S+")
+    secret_assign_re = re.compile(r"SECRET_KEY[ \t]*=[ \t]*\S+")
     with zipfile.ZipFile(zpath) as zf:
         names = set(zf.namelist())
         for req in ("README.md", "docker-compose.yml", ".env.example", ".gitignore", "backend/main.py", "frontend/package.json"):
