@@ -1,5 +1,6 @@
 {
   "name": "Exemple Application Web",
+  "slug": "exemple-application-web",
   "theme": {
     "primary": "#c4622d",
     "secondary": "#1e293b",
@@ -32,7 +33,7 @@
           "title": "Bienvenue sur Exemple App",
           "config": {
             "title": "Bienvenue sur Exemple App",
-            "subtitle": "Aperçu statique du runtime web.",
+            "subtitle": "Aperçu connecté du runtime web.",
             "cta": { "label": "Voir les détails", "href": "/details" }
           },
           "connected_to": null
@@ -42,8 +43,8 @@
           "title": "Indicateurs",
           "config": {
             "stats": [
-              { "label": "Clients", "value": "42" },
-              { "label": "Commandes", "table": "orders" }
+              { "label": "Clients", "value": "42", "sample": true },
+              { "label": "Commandes", "metric": "count", "table": "orders" }
             ]
           },
           "connected_to": null
@@ -56,7 +57,13 @@
             "table": "products",
             "card_fields": ["name", "price"]
           },
-          "connected_to": "products"
+          "connected_to": {
+            "table": "products",
+            "fields": [
+              { "name": "name", "label": "Nom", "type": "text", "required": true },
+              { "name": "price", "label": "Prix", "type": "number", "required": true }
+            ]
+          }
         }
       ]
     },
@@ -82,7 +89,7 @@
           "title": "Présentation",
           "config": {
             "title": "Présentation",
-            "content": "Page de démonstration des sections statiques."
+            "content": "Page de démonstration des sections connectées."
           },
           "connected_to": null
         },
@@ -92,9 +99,20 @@
           "config": {
             "title": "Liste des commandes",
             "table": "orders",
-            "columns": ["reference", "status", "total"]
+            "columns": [
+              { "field": "reference", "label": "Référence" },
+              { "field": "status", "label": "Statut" },
+              { "field": "total", "label": "Total" }
+            ]
           },
-          "connected_to": "orders"
+          "connected_to": {
+            "table": "orders",
+            "fields": [
+              { "name": "reference", "label": "Référence", "type": "text", "required": true },
+              { "name": "status", "label": "Statut", "type": "text", "required": true },
+              { "name": "total", "label": "Total", "type": "number", "required": true }
+            ]
+          }
         },
         {
           "type": "form",
@@ -107,7 +125,13 @@
               { "name": "total", "label": "Montant", "type": "number", "required": true }
             ]
           },
-          "connected_to": "orders"
+          "connected_to": {
+            "table": "orders",
+            "fields": [
+              { "name": "reference", "label": "Référence", "type": "text", "required": true },
+              { "name": "total", "label": "Montant", "type": "number", "required": true }
+            ]
+          }
         }
       ]
     }

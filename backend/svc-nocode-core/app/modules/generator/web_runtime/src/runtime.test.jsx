@@ -73,7 +73,7 @@ describe('web_runtime — sections supportées', () => {
     expect(html).toContain('Grille Produits');
     expect(html).toContain('Tableau Clients');
     expect(html).toContain('Formulaire Contact');
-    expect(html).toContain("Ce formulaire sera connecté à l&#x27;API de l&#x27;application.");
+    expect(html).toContain('Formulaire non connecté à une table : envoi désactivé.');
     expect(html).toContain('disabled=""');
   });
 });

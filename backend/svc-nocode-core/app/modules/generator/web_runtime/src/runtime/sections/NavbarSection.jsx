@@ -1,8 +1,10 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { asArray, asText, isInternalRoute, sanitizeStyle, sanitizeUrl } from '../safe';
+import { useRuntime } from '../RuntimeContext';
 
 export default function NavbarSection({ section }) {
+  const { isAuthenticated, logoutUser } = useRuntime();
   const config = section?.config || {};
   const title = asText(config.title || section?.title, 'Application');
   const links = asArray(config.links);
@@ -33,6 +35,15 @@ export default function NavbarSection({ section }) {
             </a>
           );
         })}
+        {isAuthenticated ? (
+          <button type="button" className="rt-btn-secondary" onClick={logoutUser}>
+            Déconnexion
+          </button>
+        ) : (
+          <Link to="/login" className="rt-navbar-link">
+            Connexion
+          </Link>
+        )}
       </div>
     </nav>
   );
