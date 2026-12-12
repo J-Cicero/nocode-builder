@@ -1,36 +1,53 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import projectsApi from "../api/projectsApi";
+import { formatApiError } from "../api/client";
 import { useAuth } from "./authStore";
 
 const ProjectContext = createContext();
 
 export function ProjectProvider({ children }) {
-  const { token } = useAuth();
+  const { token, isAuthenticated } = useAuth();
   const [projects, setProjects] = useState([]);
   const [currentProject, setCurrentProject] = useState(null);
   const [activeTab, setActiveTab] = useState("interface");
-  const [activeView, setActiveView] = useState("interface"); // interface, data, logic
-  const [viewportMode, setViewportMode] = useState("desktop"); // desktop, tablet, mobile
+  const [activeView, setActiveView] = useState("interface");
+  const [viewportMode, setViewportMode] = useState("desktop");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const reqIdRef = useRef(0);
 
-  useEffect(() => {
-    const fetchProjects = async () => {
-      if (!token) return;
+  const loadProjects = useCallback(
+    async (signal) => {
+      if (!token && !isAuthenticated) {
+        setProjects([]);
+        setLoading(false);
+        return;
+      }
+      const reqId = ++reqIdRef.current;
       setLoading(true);
       setError(null);
       try {
-        const { data } = await projectsApi.getAll();
-        const arr = Array.isArray(data) ? data : (data.projects || []);
-        setProjects(arr.map(p => ({ ...p, tracking_id: p.tracking_id || p.uuid })));
+        const { data } = await projectsApi.getAll({ signal });
+        if (reqId !== reqIdRef.current) return;
+        const arr = Array.isArray(data) ? data : [];
+        setProjects(arr.map((p) => ({ ...p, tracking_id: p.tracking_id || p.uuid })));
       } catch (err) {
-        setError(err?.response?.data?.detail || err.message);
+        if (reqId !== reqIdRef.current || err?.code === "ABORTED") return;
+        setError(formatApiError(err));
       } finally {
-        setLoading(false);
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+        }
       }
-    };
-    fetchProjects();
-  }, [token]);
+    },
+    [token, isAuthenticated]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadProjects(controller.signal);
+    return () => controller.abort();
+  }, [loadProjects]);
 
   const createProject = async (data) => {
     setError(null);
@@ -40,22 +57,15 @@ export function ProjectProvider({ children }) {
         description: data.description || null,
         is_public: data.is_public || false,
       };
-      console.log("🚀 Création du projet avec le payload:", payload);
       const { data: created } = await projectsApi.create(payload);
-      console.log("✅ Projet créé avec succès:", created);
-      const mappedCreated = { ...created, tracking_id: created.uuid || created.tracking_id };
-      
+      const mappedCreated = { ...created, tracking_id: created.tracking_id || created.uuid };
       setProjects((prev) => {
         const currentProjects = Array.isArray(prev) ? prev : [];
         return [...currentProjects, mappedCreated];
       });
       return mappedCreated;
     } catch (err) {
-      const rawDetail = err?.response?.data?.detail;
-      const msg = typeof rawDetail === "string" 
-        ? rawDetail 
-        : (Array.isArray(rawDetail) ? rawDetail.map(e => e.msg).join(", ") : (err?.message || "Erreur de création"));
-      console.error("❌ Erreur lors de la création du projet:", msg);
+      const msg = formatApiError(err);
       setError(msg);
       throw err;
     }
@@ -86,6 +96,7 @@ export function ProjectProvider({ children }) {
     activeTab,
     loading,
     error,
+    loadProjects,
     createProject,
     deleteProject,
     updateProject,
@@ -94,7 +105,7 @@ export function ProjectProvider({ children }) {
     activeView,
     setActiveView,
     viewportMode,
-    setViewportMode
+    setViewportMode,
   };
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;

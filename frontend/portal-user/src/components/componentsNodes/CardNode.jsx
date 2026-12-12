@@ -1,3 +1,4 @@
+import { emitAppError } from "../../api/client";
 import React, { useState, useCallback } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { useProjects } from "../../store/projectStore";
@@ -41,8 +42,8 @@ export function CardNode(props) {
           },
         });
       } catch (err) {
-        console.error("Erreur save card:", err);
-      }
+      emitAppError(err);
+    }
     },
     [data, id]
   );

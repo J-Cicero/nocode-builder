@@ -79,6 +79,8 @@ function RenderComponent({ component }) {
     case 'buttonnode':
       return (
         <button
+          type="button"
+          disabled
           style={inlineStyles}
           className="px-5 py-2.5 bg-[#C4622D] text-white font-semibold rounded-xl shadow-sm hover:opacity-90 transition-all flex items-center justify-center gap-1 cursor-pointer"
         >

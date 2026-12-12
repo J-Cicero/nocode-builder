@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../store/authStore';
+import { sanitizeNextPath, formatApiError } from '../api/client';
 import Button from '../components/common/Button';
 import { Mail, Lock, ArrowRight, Loader2, Sparkles } from 'lucide-react';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { login } = useAuth();
   const [formData, setFormData] = useState({ email: '', password: '' });
   const [loading, setLoading] = useState(false);
@@ -13,13 +15,15 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     setError('');
     try {
       await login(formData.email, formData.password);
-      navigate('/app/dashboard');
+      const safeNext = sanitizeNextPath(searchParams.get('next'), '/app/dashboard');
+      navigate(safeNext, { replace: true });
     } catch (err) {
-      setError(err.message || 'Identifiants invalides');
+      setError(formatApiError(err));
     } finally {
       setLoading(false);
     }
@@ -56,6 +60,7 @@ export default function LoginPage() {
               <input
                 type="email"
                 required
+                autoComplete="email"
                 className="w-full px-5 py-4 bg-[#FBF4E9] border border-[#E8D9C4] rounded-xl focus:ring-2 focus:ring-[#C4622D] focus:border-transparent outline-none transition-all placeholder:text-[#A08060]/50"
                 placeholder="nom@exemple.com"
                 value={formData.email}
@@ -69,11 +74,11 @@ export default function LoginPage() {
                   <Lock size={16} className="text-[#C4622D]" />
                   Mot de passe
                 </label>
-                <button type="button" className="text-sm text-[#C4622D] font-bold hover:underline">Oublié ?</button>
               </div>
               <input
                 type="password"
                 required
+                autoComplete="current-password"
                 className="w-full px-5 py-4 bg-[#FBF4E9] border border-[#E8D9C4] rounded-xl focus:ring-2 focus:ring-[#C4622D] focus:border-transparent outline-none transition-all placeholder:text-[#A08060]/50"
                 placeholder="••••••••"
                 value={formData.password}

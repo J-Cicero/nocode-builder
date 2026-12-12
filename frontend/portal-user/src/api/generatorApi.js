@@ -1,13 +1,45 @@
-import axios from "./axios";
+import { client } from './client';
+
+export const GENERATOR_PATHS = {
+  byProject: (projectId) => `/generator/${projectId}`,
+  byGeneration: (trackingId) => `/generator/generation/${trackingId}`,
+  download: (trackingId) => `/generator/download/${trackingId}`,
+  deployPreview: (projectId) => `/generator/${projectId}/deploy-preview`,
+};
 
 export const generatorApi = {
-  generate: (projectId, payload) => axios.post(`/generator/${projectId}`, payload),
-  list: (projectId) => axios.get(`/generator/${projectId}`),
-  getById: (trackingId) => axios.get(`/generator/generation/${trackingId}`),
-  download: (trackingId) =>
-    axios.get(`/generator/download/${trackingId}`, { responseType: "blob" }),
-  deployPreview: (projectId) => axios.post(`/generator/${projectId}/deploy-preview`),
-  deploy: (projectId) => axios.post("/generator/deploy", { project_id: projectId }),
+  generate: (projectId, payload = {}, opts = {}) =>
+    client.post(GENERATOR_PATHS.byProject(projectId), payload, {
+      timeoutMs: 90000,
+      ...opts,
+      validateData: (d) => Boolean(d && typeof d === 'object' && d.tracking_id),
+    }),
+
+  list: (projectId, opts = {}) =>
+    client.get(GENERATOR_PATHS.byProject(projectId), {
+      ...opts,
+      validateData: (d) => Array.isArray(d),
+    }),
+
+  getById: (trackingId, opts = {}) =>
+    client.get(GENERATOR_PATHS.byGeneration(trackingId), {
+      ...opts,
+      validateData: (d) => Boolean(d && typeof d === 'object'),
+    }),
+
+  download: (trackingId, opts = {}) =>
+    client.get(GENERATOR_PATHS.download(trackingId), {
+      timeoutMs: 90000,
+      ...opts,
+      responseType: 'blob',
+    }),
+
+  deployPreview: (projectId, opts = {}) =>
+    client.post(GENERATOR_PATHS.deployPreview(projectId), undefined, {
+      timeoutMs: 60000,
+      ...opts,
+      validateData: (d) => Boolean(d && typeof d === 'object'),
+    }),
 };
 
 export default generatorApi;

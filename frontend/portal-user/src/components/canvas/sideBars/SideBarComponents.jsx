@@ -39,7 +39,7 @@ function TextNodePreview() {
 
 function ButtonNodePreview() {
   return (
-    <button className="cursor-pointer rounded-md border border-gray-300 bg-gray-50 px-3 py-1.5 text-sm hover:bg-gray-100">
+    <button type="button" disabled className="rounded-md border border-gray-300 bg-gray-50 px-3 py-1.5 text-sm">
       Bouton
     </button>
   );

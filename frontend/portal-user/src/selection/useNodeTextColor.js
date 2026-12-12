@@ -1,3 +1,4 @@
+import { emitAppError } from "../api/client";
 /*
 * Hook spécialisé pour la gestion de la couleur du texte des nœuds
 * Gère spécifiquement la couleur du texte
@@ -93,8 +94,8 @@ export default function useNodeTextColor() {
                     });
                 }
             } catch (error) {
-                // En cas d'erreur, on met juste à jour l'état local
-            }
+      emitAppError(error);
+    }
 
             // Met à jour l'état local dans tous les cas
             setCurrentColor(color);

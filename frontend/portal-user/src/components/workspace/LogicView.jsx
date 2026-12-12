@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
-import { Zap, Plus, Play, Settings, X, ArrowRight } from 'lucide-react';
+import { Zap, Plus, X, ArrowRight } from 'lucide-react';
 import Button from '../common/Button';
 import workflowsApi from '../../api/workflowsApi';
+import { formatApiError } from '../../api/client';
 import useSchema from '../../hooks/useSchema';
 import { useToast } from '../../context/ToastContext';
 
@@ -11,6 +12,9 @@ export default function LogicView() {
   const toast = useToast();
   const [workflows, setWorkflows] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const reqIdRef = useRef(0);
   const { tables } = useSchema(projectId);
 
   // Modal State
@@ -21,25 +25,34 @@ export default function LogicView() {
   const [triggerEvent, setTriggerEvent] = useState('created');
   const [actionType, setActionType] = useState('');
 
-  const fetchWorkflows = async () => {
+  const fetchWorkflows = useCallback(async (signal) => {
+    const reqId = ++reqIdRef.current;
     setLoading(true);
+    setError(null);
     try {
-      const { data } = await workflowsApi.list(projectId);
+      const { data } = await workflowsApi.list(projectId, { signal });
+      if (reqId !== reqIdRef.current) return;
       setWorkflows(data || []);
     } catch (err) {
-      console.error("Erreur chargement workflows:", err);
+      if (reqId !== reqIdRef.current || err?.code === 'ABORTED') return;
+      const msg = formatApiError(err);
+      setError(msg);
+      toast.error(msg);
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
-  };
+  }, [projectId, toast]);
 
   useEffect(() => {
-    if (projectId) {
-      fetchWorkflows();
-    }
-  }, [projectId]);
+    if (!projectId) return undefined;
+    const controller = new AbortController();
+    fetchWorkflows(controller.signal);
+    return () => controller.abort();
+  }, [projectId, fetchWorkflows]);
 
   const handleCreateWorkflow = async () => {
+    if (submitting) return;
+    setSubmitting(true);
     try {
       await workflowsApi.create(projectId, {
         nom: newRuleName || "Nouvelle automatisation",
@@ -59,8 +72,9 @@ export default function LogicView() {
       resetModal();
       fetchWorkflows();
     } catch (err) {
-      console.error(err);
-      toast.alert(err.userMessage || "Erreur lors de la création de la règle.");
+      toast.error(formatApiError(err));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -92,7 +106,14 @@ export default function LogicView() {
 
         <div className="grid gap-4">
           {loading ? (
-            <div className="flex justify-center py-20 text-[#7A5C44]">Chargement des automatisations...</div>
+            <div className="flex justify-center py-20 text-[#7A5C44]" role="status">Chargement des automatisations...</div>
+          ) : error ? (
+            <div role="alert" className="bg-red-50 border border-red-200 rounded-2xl p-6 text-center space-y-3">
+              <p className="text-red-700 font-medium">{error}</p>
+              <Button variant="primary" onClick={() => fetchWorkflows()}>
+                Réessayer
+              </Button>
+            </div>
           ) : workflows.map((wf) => (
             <div key={wf.tracking_id} className="bg-white p-6 rounded-3xl border border-[#E8D9C4] hover:border-[#C4622D] transition-all group flex items-center justify-between shadow-sm">
               <div className="flex items-center gap-6 flex-1">
@@ -125,17 +146,11 @@ export default function LogicView() {
                   </div>
                 </div>
               </div>
-
-              <div className="flex items-center gap-2">
-                <button className="p-3 hover:bg-[#FBF4E9] rounded-xl text-[#A08060] transition-colors" title="Paramètres">
-                  <Settings size={20} />
-                </button>
-              </div>
             </div>
           ))}
         </div>
 
-        {!loading && workflows.length === 0 && (
+        {!loading && !error && workflows.length === 0 && (
           <div className="text-center py-20 bg-white/50 rounded-[3rem] border-2 border-dashed border-[#E8D9C4]">
              <div className="w-20 h-20 bg-[#FBF4E9] rounded-full flex items-center justify-center mx-auto mb-6 text-[#C4622D]">
                 <Zap size={40} />
@@ -247,12 +262,13 @@ export default function LogicView() {
                 Retour
               </button>
 
-              <button 
+              <button
+                type="button"
                 onClick={() => {
                   if (step < 3) setStep(s => s + 1);
                   else handleCreateWorkflow();
                 }}
-                disabled={(step === 1 && (!triggerTable || !newRuleName)) || (step === 3 && !actionType)}
+                disabled={submitting || (step === 1 && (!triggerTable || !newRuleName)) || (step === 3 && !actionType)}
                 className="px-6 py-2.5 bg-[#1A0E0A] text-white font-bold rounded-xl hover:bg-[#C4622D] transition-colors flex items-center gap-2 disabled:opacity-50"
               >
                 {step < 3 ? 'Continuer' : 'Terminer & Activer'}

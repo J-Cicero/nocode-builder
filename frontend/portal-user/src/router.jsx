@@ -1,128 +1,134 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import PrivateRoute from './components/auth/PrivateRoute';
+import ErrorBoundary from './components/common/ErrorBoundary';
+import { useToast } from './context/ToastContext';
+import { sanitizeNextPath } from './api/client';
 
 // PUBLIC pages
 import LandingPage from './pages/LandingPage';
-import FeaturesPage from './pages/FeaturesPage';
-import PricingPage from './pages/PricingPage';
 import TemplatesPage from './pages/TemplatesPage';
-import UseCasesPage from './pages/UseCasesPage';
-import BlogPage from './pages/BlogPage';
-import AboutPage from './pages/AboutPage';
+import NotFoundPage from './pages/NotFoundPage';
 
 // AUTH pages
 import LoginPage from './pages/LoginPage';
 import SignupPage from './pages/SignupPage';
-import RegisterPersonalPage from './pages/RegisterPersonalPage';
-import RegisterEnterprisePage from './pages/RegisterEnterprisePage';
 
 // APP pages (protégées)
 import DashboardPage from './pages/DashboardPage';
 import EditorPage from './pages/EditorPage';
-import BlueprintEditorPage from './pages/BlueprintEditorPage';
 import PreviewPage from './pages/PreviewPage';
 import SettingsPage from './pages/SettingsPage';
-import UpgradePage from './pages/UpgradePage';
 
-/**
- * Configuration des routes de l'application
- * Utilise React Router v6 avec routes publiques, auth et protégées
- */
-export default function AppRouter() {
+function AuthExpiryListener() {
+  const navigate = useNavigate();
+  const toast = useToast();
+
+  useEffect(() => {
+    const onExpired = (event) => {
+      const next = sanitizeNextPath(event?.detail?.next, '/app/dashboard');
+      toast.error('Session expirée');
+      navigate(`/login?next=${encodeURIComponent(next)}`, { replace: true });
+    };
+    window.addEventListener('auth:expired', onExpired);
+    return () => window.removeEventListener('auth:expired', onExpired);
+  }, [navigate, toast]);
+
+  return null;
+}
+
+function withBoundary(element) {
+  return <ErrorBoundary>{element}</ErrorBoundary>;
+}
+
+export function AppRoutes() {
   return (
-    <Router>
+    <>
+      <AuthExpiryListener />
       <Routes>
         {/* ====== PUBLIC ROUTES ====== */}
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/features" element={<FeaturesPage />} />
-        <Route path="/pricing" element={<PricingPage />} />
-        <Route path="/templates" element={<TemplatesPage />} />
-        <Route path="/use-cases" element={<UseCasesPage />} />
-        <Route path="/blog" element={<BlogPage />} />
-        <Route path="/about" element={<AboutPage />} />
+        <Route path="/" element={withBoundary(<LandingPage />)} />
+        <Route path="/templates" element={withBoundary(<TemplatesPage />)} />
 
         {/* ====== AUTH ROUTES ====== */}
-        <Route path="/auth/login" element={<LoginPage />} />
-        <Route path="/auth/signup" element={<SignupPage />} />
-        <Route path="/auth/register/personal" element={<RegisterPersonalPage />} />
-        <Route path="/auth/register/enterprise" element={<RegisterEnterprisePage />} />
+        <Route path="/login" element={withBoundary(<LoginPage />)} />
+        <Route path="/auth/login" element={withBoundary(<LoginPage />)} />
+        <Route path="/auth/signup" element={withBoundary(<SignupPage />)} />
+        <Route path="/register" element={<Navigate to="/auth/signup" replace />} />
 
         {/* ====== PROTECTED APP ROUTES ====== */}
         <Route
           path="/app/dashboard"
-          element={
+          element={withBoundary(
             <PrivateRoute>
               <DashboardPage />
             </PrivateRoute>
-          }
+          )}
         />
         <Route
           path="/app/editor/:projectId"
-          element={
+          element={withBoundary(
             <PrivateRoute>
               <EditorPage />
             </PrivateRoute>
-          }
+          )}
         />
-        {/* Blueprint V1 Editor — Sprint 4 */}
-        <Route
-          path="/app/blueprint/:blueprintUuid"
-          element={
-            <BlueprintEditorPage />
-          }
-        />
-        {/* All project-related paths now lead to the unified Workspace */}
         <Route
           path="/app/data/:projectId"
-          element={
+          element={withBoundary(
             <PrivateRoute>
               <EditorPage />
             </PrivateRoute>
-          }
+          )}
         />
         <Route
           path="/app/logic/:projectId"
-          element={
+          element={withBoundary(
             <PrivateRoute>
               <EditorPage />
             </PrivateRoute>
-          }
+          )}
         />
         <Route
           path="/app/preview/:projectId"
-          element={
+          element={withBoundary(
             <PrivateRoute>
               <PreviewPage />
             </PrivateRoute>
-          }
+          )}
         />
         <Route
           path="/app/settings"
-          element={
+          element={withBoundary(
             <PrivateRoute>
               <SettingsPage />
             </PrivateRoute>
-          }
-        />
-        <Route
-          path="/app/upgrade"
-          element={
-            <PrivateRoute>
-              <UpgradePage />
-            </PrivateRoute>
-          }
+          )}
         />
 
-        {/* ====== CATCH-ALL & REDIRECTS ====== */}
-        {/* Rediriger /auth/register vers /auth/signup */}
+        {/* ====== REDIRECTS FOR REMOVED ROUTES ====== */}
+        <Route path="/features" element={<Navigate to="/" replace />} />
+        <Route path="/pricing" element={<Navigate to="/" replace />} />
+        <Route path="/use-cases" element={<Navigate to="/" replace />} />
+        <Route path="/blog" element={<Navigate to="/" replace />} />
+        <Route path="/about" element={<Navigate to="/" replace />} />
         <Route path="/auth/register" element={<Navigate to="/auth/signup" replace />} />
-
-        {/* Rediriger /app vers /app/dashboard */}
+        <Route path="/auth/register/personal" element={<Navigate to="/auth/signup" replace />} />
+        <Route path="/auth/register/enterprise" element={<Navigate to="/auth/signup" replace />} />
+        <Route path="/app/upgrade" element={<Navigate to="/app/dashboard" replace />} />
         <Route path="/app" element={<Navigate to="/app/dashboard" replace />} />
 
-        {/* Page non trouvée - rediriger vers landing */}
-        <Route path="*" element={<Navigate to="/" replace />} />
+        {/* ====== 404 NOT FOUND ====== */}
+        <Route path="*" element={withBoundary(<NotFoundPage />)} />
       </Routes>
+    </>
+  );
+}
+
+export default function AppRouter() {
+  return (
+    <Router>
+      <AppRoutes />
     </Router>
   );
 }

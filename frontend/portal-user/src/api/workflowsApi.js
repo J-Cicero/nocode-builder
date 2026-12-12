@@ -1,13 +1,50 @@
-import axios from "./axios";
+import { client } from './client';
+
+export const WORKFLOWS_PATHS = {
+  byProject: (projectId) => `/workflows/${projectId}`,
+  byId: (trackingId) => `/workflows/${trackingId}`,
+  executions: (workflowId) => `/workflows/${workflowId}/executions`,
+  graph: (workflowId) => `/workflows/${workflowId}/graph`,
+};
 
 export const workflowsApi = {
-  list: (projectId) => axios.get(`/workflows/${projectId}`),
-  create: (projectId, payload) => axios.post(`/workflows/${projectId}`, payload),
-  update: (trackingId, payload) => axios.patch(`/workflows/${trackingId}`, payload),
-  remove: (trackingId) => axios.delete(`/workflows/${trackingId}`),
-  executions: (workflowId) => axios.get(`/workflows/${workflowId}/executions`),
-  getGraph: (workflowId) => axios.get(`/workflows/${workflowId}/graph`),
-  saveGraph: (workflowId, payload) => axios.put(`/workflows/${workflowId}/graph`, payload),
+  list: (projectId, opts = {}) =>
+    client.get(WORKFLOWS_PATHS.byProject(projectId), {
+      ...opts,
+      validateData: (d) => Array.isArray(d),
+    }),
+
+  create: (projectId, payload, opts = {}) =>
+    client.post(WORKFLOWS_PATHS.byProject(projectId), payload, {
+      ...opts,
+      validateData: (d) => Boolean(d && typeof d === 'object'),
+    }),
+
+  update: (trackingId, payload, opts = {}) =>
+    client.patch(WORKFLOWS_PATHS.byId(trackingId), payload, {
+      ...opts,
+      validateData: (d) => Boolean(d && typeof d === 'object'),
+    }),
+
+  remove: (trackingId, opts = {}) => client.delete(WORKFLOWS_PATHS.byId(trackingId), opts),
+
+  executions: (workflowId, opts = {}) =>
+    client.get(WORKFLOWS_PATHS.executions(workflowId), {
+      ...opts,
+      validateData: (d) => Array.isArray(d),
+    }),
+
+  getGraph: (workflowId, opts = {}) =>
+    client.get(WORKFLOWS_PATHS.graph(workflowId), {
+      ...opts,
+      validateData: (d) => Boolean(d && typeof d === 'object'),
+    }),
+
+  saveGraph: (workflowId, payload, opts = {}) =>
+    client.put(WORKFLOWS_PATHS.graph(workflowId), payload, {
+      ...opts,
+      validateData: (d) => Boolean(d && typeof d === 'object'),
+    }),
 };
 
 export default workflowsApi;

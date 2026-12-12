@@ -1,3 +1,4 @@
+import { emitAppError } from "../../api/client";
 // src/components/canvas/WorkspaceViewport.jsx
 import React, { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import {
@@ -457,18 +458,16 @@ function PageViewport({ page, index, projectId, refreshInterface, updateComponen
   const handlePersistNodeUpdate = useCallback(async (nodeId, updates) => {
     try {
       await updateComponent(nodeId, updates);
-      console.log(`✅ Persistance réussie pour ${nodeId}`);
     } catch (err) {
-      console.error(`❌ Échec persistance pour ${nodeId}:`, err);
+      emitAppError(err);
     }
   }, [updateComponent]);
 
   const handlePersistNodeDelete = useCallback(async (nodeId) => {
     try {
       await deleteComponent(nodeId);
-      console.log(`✅ Persistance suppression réussie pour ${nodeId}`);
     } catch (err) {
-      console.error(`❌ Échec persistance suppression pour ${nodeId}:`, err);
+      emitAppError(err);
     }
   }, [deleteComponent]);
 

@@ -1,3 +1,4 @@
+import { emitAppError } from "../../api/client";
 import React, { useState, useCallback } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { useProjects } from "../../store/projectStore";
@@ -20,8 +21,8 @@ export function FormNode({ id, data }) {
           },
         });
       } catch (err) {
-        console.error("Erreur save form:", err);
-      }
+      emitAppError(err);
+    }
     },
     [data, id]
   );
@@ -59,7 +60,7 @@ export function FormNode({ id, data }) {
           <div className="h-10 border border-gray-200 rounded-lg bg-gray-50"></div>
         </div>
         
-        <button className="w-full h-11 bg-[#1A0E0A] text-white rounded-lg font-bold mt-2">
+        <button type="button" disabled className="w-full h-11 bg-[#1A0E0A] text-white rounded-lg font-bold mt-2 opacity-80">
           Envoyer
         </button>
       </div>

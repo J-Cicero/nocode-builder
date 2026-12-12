@@ -1,3 +1,4 @@
+import { emitAppError } from "../api/client";
 /*
 * Hook spécialisé pour la gestion de la couleur de bordure des nœuds
 * Gère spécifiquement la couleur des bordures
@@ -96,8 +97,8 @@ export default function useNodeBorderColor() {
                     });
                 }
             } catch (error) {
-                // En cas d'erreur, on met juste à jour l'état local
-            }
+      emitAppError(error);
+    }
 
             // Met à jour l'état local dans tous les cas
             setCurrentColor(color);

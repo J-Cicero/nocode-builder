@@ -166,3 +166,28 @@ Les points suivants ont été constatés lors de l'audit et consignés ici **san
   - **Fichier suspect** : `backend/svc-nocode-core/app/modules/ai/service.py` (`_ensure_replaceable` vérifie l'état avant l'appel LLM sans verrou `SELECT ... FOR UPDATE` ni capture de `IntegrityError` -> `409`).
 - **Traitement d'un champ IA réservé (`id` / `created_at`)** : rejeté par `normalize_identifier(..., "field")` dès la validation Pydantic -> 1 essai de correction puis `502 AI_INVALID_OUTPUT` (rien écrit en base).
 - **Descriptions extrêmes (`e`)** : description vide -> `422` ; 20 000 caractères -> `422` ; caractères de contrôle + emoji -> `200` (jamais `500`).
+
+## Lot 10 — Nettoyage de `portal-user`, couche API unique et audit AST
+
+- **Dépendances de développement ajoutées dans `frontend/portal-user/package.json`** (versions exactes sans `^`/`~`, toutes publiées depuis au moins 14 jours au 12/12/2026) :
+  - `vitest`: `5.1.0` (`2026-11-02T16:12:37.770Z`)
+  - `vite`: `8.3.8` (`2026-11-11T02:49:46.387Z`, peerDependency requise par `vitest@5.1.0`)
+  - `@testing-library/react`: `16.3.3` (`2026-08-27T17:41:18.735Z`)
+  - `@testing-library/user-event`: `14.6.13` (`2026-11-18T23:59:54.641Z`)
+  - `@testing-library/jest-dom`: `8.0.0` (`2026-11-19T03:09:34.583Z`)
+  - `jsdom`: `31.0.1` (`2026-11-13T06:36:48.104Z`)
+  - `@babel/parser`: `7.29.15` (`2026-11-20T17:27:25.176Z`)
+  - `@babel/traverse`: `7.29.16` (`2026-11-27T19:37:16.660Z`)
+- **Configuration de l'adresse de l'API du portail** : par défaut `src/api/client.js` utilise `/api/nocode/api` et `/api/iam` (via le gateway/proxy). Pour pointer vers une autre URL en développement local, définir `REACT_APP_API_BASE_URL` et `REACT_APP_IAM_URL` (ex. dans `.env.local` non commité) ou injecter `window.__APP_CONFIG__ = { apiBaseUrl, iamBaseUrl }`.
+- **Écarts d'API résolus** : les 10 appels `/v1/workspaces/*`, `/v1/projects/*`, `/v1/blueprints/*` de l'ancien `blueprintApi.js` et la route `/app/blueprint/:blueprintUuid` (dont le backend `/api/v1` avait été supprimé au Lot 2) ont été retirés.
+
+### Checklist de vérification manuelle (Lot 10 — étape i)
+
+1. Démarrer la pile backend (`svc-iam`, `svc-nocode-core`, `svc-api-gateway`).
+2. Lancer le portail : `cd frontend/portal-user && npm ci && npm start` (ou `npm run build`).
+3. **Inscription & Connexion** : créer un compte sur `/auth/signup`, puis se connecter sur `/login` ; vérifier l'absence du lien « Oublié ? » et l'arrivée sur `/app/dashboard`.
+4. **Création de projet** : cliquer sur « Nouveau Projet », tester un nom de 300 caractères (refus immédiat côté client), puis créer un projet valide et vérifier son affichage.
+5. **Déconnexion** : utiliser le menu utilisateur → « Déconnexion » → redirection vers `/login`.
+6. **Session expirée** : se reconnecter, corrompre `platform.access_token` dans `localStorage`, recharger une page protégée → toast « Session expirée » et redirection `/login?next=...`.
+7. **Coupure serveur** : couper `svc-nocode-core`, recharger le tableau de bord → message lisible + bouton « Réessayer ».
+8. **Route inconnue** : visiter `/inexistant` → page `NotFoundPage` avec lien retour vers `/`.

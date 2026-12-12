@@ -1,3 +1,4 @@
+import { emitAppError } from "../../../../api/client";
 // src/components/canvas/sideBars/sideBarModificationsParts/AppearancePart.jsx
 import React, { useState, useEffect, useCallback } from "react";
 import { useSelectedNode, getNodeAppearance } from "../../../../selection";
@@ -55,7 +56,7 @@ export default function AppearancePart() {
         detail: { nodeId: selectedNodeId, value }
       }));
     } catch (e) {
-      // no-op
+      emitAppError(e);
     }
   }, [updateSelectedNodeStyle, selectedNodeId]);
 

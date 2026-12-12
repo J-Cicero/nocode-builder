@@ -1,3 +1,4 @@
+import { emitAppError } from "../../../../api/client";
 import React, { useEffect, useState } from "react";
 import { useSelectedNode } from "../../../../selection";
 import { Zap, Play } from "lucide-react";
@@ -68,7 +69,7 @@ export default function ActionPart() {
          }));
       }
     } catch (err) {
-      console.error(err);
+      emitAppError(err);
     } finally {
       setIsSaving(false);
     }
@@ -84,7 +85,9 @@ export default function ActionPart() {
       const newConfig = { ...currentConfig, events: currentEvents };
       await updateComponent(selectedNodeId, { config: newConfig });
       setSelectedWorkflow("");
-    } catch(e) {} finally {
+    } catch (e) {
+      emitAppError(e);
+    } finally {
       setIsSaving(false);
     }
   };

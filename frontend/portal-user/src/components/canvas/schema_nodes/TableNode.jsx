@@ -11,7 +11,7 @@ const TableNode = ({ data, selected }) => {
           <Database size={16} className="text-[#D4A017]" />
           <span className="font-bold text-sm">{data.label}</span>
         </div>
-        <button className="hover:bg-white/20 p-1 rounded transition-colors">
+        <button type="button" disabled className="opacity-50 p-1 rounded">
           <Plus size={14} />
         </button>
       </div>

@@ -86,7 +86,8 @@ export default function FormSection({ section }) {
             );
           })}
           <button
-            type="submit"
+            type="button"
+            disabled
             style={{
               ...baseStyles.button,
               marginTop: "16px",

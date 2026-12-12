@@ -39,6 +39,8 @@ export default function HeroSection({ section }) {
         {subtitle}
       </p>
       <button
+        type="button"
+        disabled
         style={{
           ...baseStyles.button,
           fontSize: "16px",

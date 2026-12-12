@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X, Layout, Plus, Loader2, Sparkles, Globe, Lock, ArrowRight } from 'lucide-react';
 import Button from '../common/Button';
+import { formatApiError } from '../../api/client';
 
 export default function NewProjectModal({ isOpen, onClose, onCreate }) {
   const navigate = useNavigate();
@@ -11,17 +12,29 @@ export default function NewProjectModal({ isOpen, onClose, onCreate }) {
     is_public: false
   });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
+    const trimmed = formData.name.trim();
+    if (!trimmed) {
+      setError('Le nom du projet est obligatoire.');
+      return;
+    }
+    if (trimmed.length > 200) {
+      setError('Le nom du projet ne doit pas dépasser 200 caractères.');
+      return;
+    }
     setLoading(true);
+    setError('');
     try {
-      await onCreate(formData);
+      await onCreate({ ...formData, name: trimmed });
       setFormData({ name: '', description: '', is_public: false });
     } catch (err) {
-      console.error(err);
+      setError(formatApiError(err));
     } finally {
       setLoading(false);
     }
@@ -80,6 +93,11 @@ export default function NewProjectModal({ isOpen, onClose, onCreate }) {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-6">
+            {error && (
+              <div role="alert" className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm font-medium">
+                {error}
+              </div>
+            )}
             <div className="space-y-2">
               <label className="text-sm font-bold text-[#1A0E0A] flex items-center gap-2">
                 Nom du Projet

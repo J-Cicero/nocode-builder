@@ -1,3 +1,4 @@
+import { emitAppError } from "../api/client";
 /*
 * Hook spécialisé pour la gestion de la couleur de fond des nœuds
 * Gère spécifiquement la couleur de background et s'adapte au type de nœud
@@ -175,8 +176,8 @@ export default function useNodeBackgroundColor() {
 
                     console.log('  ✅ Style appliqué avec succès');
                 } catch (error) {
-                    console.error('  ❌ Erreur dans applyBackgroundColor:', error);
-                }
+      emitAppError(error);
+    }
 
                 // Met à jour l'état local dans tous les cas
                 setCurrentColor(color);

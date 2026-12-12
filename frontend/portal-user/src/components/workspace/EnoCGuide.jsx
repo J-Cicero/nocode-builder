@@ -4,11 +4,13 @@ import {
   ChevronDown, Lock, Check, Zap, ArrowRight
 } from 'lucide-react';
 import aiApi from '../../api/aiApi';
-import { useParams, useNavigate } from 'react-router-dom';
+import { formatApiError } from '../../api/client';
+import { useParams } from 'react-router-dom';
+import { useToast } from '../../context/ToastContext';
 
 export default function EnoCGuide() {
   const { projectId } = useParams();
-  const navigate = useNavigate();
+  const toast = useToast();
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
@@ -34,7 +36,9 @@ export default function EnoCGuide() {
         if (def) setSelectedModelId(def.id || def.tracking_id);
       }
     } catch (err) {
-      console.error("Erreur lors du chargement des modèles d'IA:", err);
+      if (err?.code !== 'ABORTED') {
+        toast.error(formatApiError(err));
+      }
     }
   };
 
@@ -75,7 +79,9 @@ export default function EnoCGuide() {
         setMessages(data.messages);
       }
     } catch (err) {
-      console.error("Erreur lors de la récupération de l'historique du chat:", err);
+      if (err?.code !== 'ABORTED') {
+        toast.error(formatApiError(err));
+      }
     }
   };
 
@@ -194,7 +200,7 @@ export default function EnoCGuide() {
         setMessages([]);
         setGenerationMode(null);
       } catch (err) {
-        console.error(err);
+        toast.error(formatApiError(err));
       }
     }
   };
@@ -435,37 +441,14 @@ export default function EnoCGuide() {
                 <Lock size={24} />
               </div>
               <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#1A0E0A', marginBottom: '8px' }}>
-                Modèle Réservé (Pro)
+                Modèle non disponible
               </h3>
               <p style={{ fontSize: '12px', color: '#7A5C44', lineHeight: '1.5', marginBottom: '20px' }}>
-                Le modèle <strong>{upgradeNotice.display_name}</strong> ({upgradeNotice.provider_label}) est accessible avec le forfait <strong>Pro</strong> ou <strong>Enterprise</strong>.
+                Ce modèle n&apos;est pas disponible dans votre offre.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <button
-                  onClick={() => {
-                    setUpgradeNotice(null);
-                    navigate('/app/upgrade');
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '12px',
-                    background: 'linear-gradient(135deg, #C4622D, #D4A017)',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '12px',
-                    fontWeight: 700,
-                    fontSize: '13px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px',
-                  }}
-                >
-                  <span>Passer au forfait Pro</span>
-                  <ArrowRight size={14} />
-                </button>
-                <button
+                  type="button"
                   onClick={() => setUpgradeNotice(null)}
                   style={{
                     width: '100%',

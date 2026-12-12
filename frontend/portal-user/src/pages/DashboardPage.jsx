@@ -6,12 +6,15 @@ import NewProjectModal from "../components/dashboard/NewProjectModal";
 import Button from "../components/common/Button";
 import { useProjects } from "../store/projectStore";
 import { useAuth } from "../store/authStore";
+import { useToast } from "../context/ToastContext";
+import { formatApiError } from "../api/client";
 import { Sparkles, Plus } from "lucide-react";
 
 export default function DashboardPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { projects, createProject, deleteProject, loading, error } = useProjects();
+  const toast = useToast();
+  const { projects, createProject, deleteProject, loadProjects, loading, error } = useProjects();
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -49,7 +52,8 @@ export default function DashboardPage() {
         navigate(`/app/editor/${projectId}`);
       }
     } catch (err) {
-      console.error("Échec de création dans DashboardPage:", err);
+      toast.error(formatApiError(err));
+      throw err;
     }
   };
 
@@ -127,9 +131,14 @@ export default function DashboardPage() {
         </section>
 
         {loading ? (
-          <div className="flex justify-center py-20 text-[#7A5C44]">Chargement des projets...</div>
+          <div className="flex justify-center py-20 text-[#7A5C44]" role="status">Chargement des projets...</div>
         ) : error ? (
-          <div className="bg-red-50 text-red-600 p-4 rounded-lg border border-red-100">{error}</div>
+          <div role="alert" className="bg-red-50 text-red-700 p-6 rounded-2xl border border-red-200 flex items-center justify-between gap-4">
+            <span>{error}</span>
+            <Button variant="primary" onClick={() => loadProjects?.()}>
+              Réessayer
+            </Button>
+          </div>
         ) : filteredProjects.length === 0 ? (
           <div className="text-center py-20 bg-white/50 rounded-2xl border-2 border-dashed border-[#E8D9C4]">
              <div className="mb-4 inline-flex items-center justify-center w-16 h-16 rounded-full bg-[#FFF0E8]">

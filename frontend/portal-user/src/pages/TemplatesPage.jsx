@@ -1,3 +1,4 @@
+import { emitAppError } from "../api/client";
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/layout/Navbar';
@@ -315,7 +316,7 @@ export default function TemplatesPage() {
                 connecte_a: section.connecte_a || null,
               });
             } catch (secErr) {
-              console.warn(`Section non créée pour la page ${pageId}:`, secErr);
+              emitAppError(secErr);
             }
           }
         }

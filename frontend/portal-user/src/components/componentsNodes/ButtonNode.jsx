@@ -1,3 +1,4 @@
+import { emitAppError } from "../../api/client";
 import { useCallback, useState } from "react";
 import { Handle, Position, useReactFlow } from '@xyflow/react';
 import { useProjects } from "../../store/projectStore";
@@ -54,7 +55,7 @@ export function ButtonNode(props) {
         }
       });
     } catch (err) {
-      console.error("Erreur lors de la sauvegarde du composant:", err);
+      emitAppError(err);
     }
   }, [id, data, setNodes]);
 
@@ -104,6 +105,8 @@ export function ButtonNode(props) {
         />
         {/* Mode normal */}
         <button
+          type="button"
+          disabled
           id={`button_view_${id}`}
           className={`cursor-pointer px-4 py-2 font-medium transition-colors hover:opacity-90 ${!editing ? '' : 'hidden'}`}
           onDoubleClick={onDoubleClick}

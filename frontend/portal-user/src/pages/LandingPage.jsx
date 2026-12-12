@@ -13,6 +13,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Zap, Database, Layout, Shield, Globe, Menu, X } from 'lucide-react';
 import Button from '../components/common/Button';
+import { useAuth } from '../store/authStore';
 
 const FeatureCard = ({ icon: Icon, title, description }) => (
   <div className="bg-white p-8 rounded-2xl border border-[#E8D9C4] hover:border-[#C4622D] transition-all group shadow-sm hover:shadow-md">
@@ -26,7 +27,12 @@ const FeatureCard = ({ icon: Icon, title, description }) => (
 
 export default function LandingPage() {
   const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
   const [isMenuOpen, setIsMenuOpen] = React.useState(false);
+
+  const handleUseTemplate = () => {
+    navigate(isAuthenticated ? '/templates' : '/login');
+  };
 
   return (
     <div className="min-h-screen bg-[#FBF4E9] font-sans text-[#1A0E0A]">
@@ -40,11 +46,10 @@ export default function LandingPage() {
             </div>
             
             <div className="hidden md:flex items-center gap-8">
-              <a href="#features" className="text-[#7A5C44] hover:text-[#C4622D] font-medium transition-colors">Fonctionnalités</a>
               <a href="#templates" className="text-[#7A5C44] hover:text-[#C4622D] font-medium transition-colors">Modèles</a>
-              <a href="#pricing" className="text-[#7A5C44] hover:text-[#C4622D] font-medium transition-colors">Tarifs</a>
-              <button 
-                onClick={() => navigate('/auth/login')}
+              <button
+                type="button"
+                onClick={() => navigate('/login')}
                 className="text-[#1A0E0A] font-bold hover:text-[#C4622D] transition-colors"
               >
                 Connexion
@@ -55,7 +60,7 @@ export default function LandingPage() {
             </div>
 
             <div className="md:hidden">
-              <button onClick={() => setIsMenuOpen(!isMenuOpen)} className="p-2 text-[#1A0E0A]">
+              <button type="button" onClick={() => setIsMenuOpen(!isMenuOpen)} className="p-2 text-[#1A0E0A]" aria-label="Menu">
                 {isMenuOpen ? <X size={28} /> : <Menu size={28} />}
               </button>
             </div>
@@ -65,9 +70,10 @@ export default function LandingPage() {
         {/* Mobile Menu */}
         {isMenuOpen && (
           <div className="md:hidden bg-white border-b border-[#E8D9C4] p-4 space-y-4">
-            <a href="#features" className="block px-4 py-2 text-[#7A5C44] font-medium">Fonctionnalités</a>
-            <button 
-              onClick={() => navigate('/auth/login')}
+            <a href="#templates" className="block px-4 py-2 text-[#7A5C44] font-medium">Modèles</a>
+            <button
+              type="button"
+              onClick={() => navigate('/login')}
               className="block w-full text-left px-4 py-2 text-[#1A0E0A] font-bold"
             >
               Connexion
@@ -105,27 +111,6 @@ export default function LandingPage() {
               Commencer l'aventure
               <ArrowRight size={20} className="ml-2" />
             </Button>
-            <button className="px-8 h-14 text-[#1A0E0A] font-bold hover:bg-white/50 rounded-xl transition-all border border-transparent hover:border-[#E8D9C4]">
-              Voir la démo
-            </button>
-          </div>
-          
-          {/* Hero Visual */}
-          <div className="mt-20 relative max-w-5xl mx-auto">
-            <div className="absolute -inset-4 bg-gradient-to-r from-[#C4622D] to-[#D4A017] rounded-[2rem] blur-2xl opacity-10 animate-pulse"></div>
-            <div className="relative bg-white rounded-2xl border border-[#E8D9C4] shadow-2xl overflow-hidden aspect-video flex items-center justify-center group">
-               <div className="absolute inset-0 bg-[#1A0E0A]/5 group-hover:bg-transparent transition-colors"></div>
-               <div className="z-10 text-center">
-                  <div className="w-20 h-20 bg-white rounded-full flex items-center justify-center shadow-lg text-[#C4622D] mb-4 cursor-pointer hover:scale-110 transition-transform">
-                    <Play size={32} fill="currentColor" className="ml-1" />
-                  </div>
-                  <span className="font-bold text-[#1A0E0A]">Découvrez EnoC en 2 minutes</span>
-               </div>
-               {/* Decorative dots grid */}
-               <div className="absolute top-0 right-0 p-8 grid grid-cols-4 gap-2 opacity-20">
-                  {[...Array(16)].map((_, i) => <div key={i} className="w-1.5 h-1.5 bg-[#C4622D] rounded-full"></div>)}
-               </div>
-            </div>
           </div>
         </div>
       </header>
@@ -142,9 +127,6 @@ export default function LandingPage() {
                 Gagnez du temps avec nos modèles conçus pour les besoins du continent.
               </p>
             </div>
-            <button className="text-[#C4622D] font-bold flex items-center gap-2 hover:gap-3 transition-all">
-              Voir tous les modèles <ArrowRight size={20} />
-            </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
@@ -166,7 +148,11 @@ export default function LandingPage() {
                 <div className="p-8">
                   <h3 className="text-xl font-bold text-[#1A0E0A] font-serif mb-2 group-hover:text-[#C4622D] transition-colors">{tpl.title}</h3>
                   <p className="text-[#7A5C44] text-sm leading-relaxed mb-6">{tpl.desc}</p>
-                  <button className="w-full py-3 bg-[#FBF4E9] text-[#1A0E0A] font-bold rounded-xl group-hover:bg-[#C4622D] group-hover:text-white transition-all">
+                  <button
+                    type="button"
+                    onClick={handleUseTemplate}
+                    className="w-full py-3 bg-[#FBF4E9] text-[#1A0E0A] font-bold rounded-xl group-hover:bg-[#C4622D] group-hover:text-white transition-all"
+                  >
                     Utiliser ce modèle
                   </button>
                 </div>
@@ -263,10 +249,3 @@ export default function LandingPage() {
     </div>
   );
 }
-
-// Simple Play Icon for the visual
-const Play = ({ size, fill, className }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill={fill} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-    <polygon points="5 3 19 12 5 21 5 3"></polygon>
-  </svg>
-);

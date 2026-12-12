@@ -1,3 +1,4 @@
+import { emitAppError } from "../../../../api/client";
 import React, { useEffect, useState, useCallback } from "react";
 import { useSelectedNode, getNodeData } from "../../../../selection";
 import { Database, Link2, Unlink } from "lucide-react";
@@ -88,7 +89,7 @@ export default function DataBindingPart() {
          }));
       }
     } catch (err) {
-      console.error("Erreur de liaison de données:", err);
+      emitAppError(err);
     } finally {
       setIsSaving(false);
     }
@@ -115,7 +116,7 @@ export default function DataBindingPart() {
          }));
       }
     } catch (err) {
-      console.error(err);
+      emitAppError(err);
     } finally {
       setIsSaving(false);
     }

@@ -4,7 +4,7 @@ import {
   Trash2, Edit3, Key, Play, Shield, Check, Lock, RefreshCw, X
 } from "lucide-react";
 import aiApi from "../../api/aiApi";
-import { formatApiError } from "../../api/axios";
+import { formatApiError } from "../../api/client";
 
 export default function AICatalogManager() {
   const [activeTab, setActiveTab] = useState("models"); // "models" | "providers"

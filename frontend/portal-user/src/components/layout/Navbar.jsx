@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../store/authStore";
-import { ChevronDown, LogOut, User, Settings, Bell, Search, Sparkles } from "lucide-react";
+import { ChevronDown, LogOut, User, Settings, Sparkles } from "lucide-react";
 
 export default function Navbar() {
   const { user, logout } = useAuth();
@@ -30,7 +30,7 @@ export default function Navbar() {
   const handleLogout = () => {
     setOpen(false);
     logout();
-    navigate("/auth/login");
+    navigate("/login");
   };
 
   return (
@@ -53,7 +53,7 @@ export default function Navbar() {
         </div>
       </div>
 
-      {/* Center Search / Nav */}
+      {/* Center Nav */}
       <div className="hidden md:flex items-center gap-4">
         <Link 
           to="/templates" 
@@ -62,14 +62,6 @@ export default function Navbar() {
           <Sparkles size={14} className="text-[#C4622D]" />
           <span>Modèles</span>
         </Link>
-        <div className="flex items-center bg-white/5 border border-white/10 rounded-full px-3.5 py-1.5 w-72 focus-within:bg-white/10 focus-within:border-[#C4622D]/50 transition-all">
-          <Search size={15} className="text-[#A08060]" />
-          <input 
-            type="text" 
-            placeholder="Rechercher..." 
-            className="bg-transparent border-none outline-none text-white text-xs px-2.5 w-full placeholder:text-[#A08060]/50"
-          />
-        </div>
       </div>
 
       {/* Right Actions */}

@@ -1,3 +1,4 @@
+import { emitAppError } from "../../api/client";
 import React, { useCallback, useState } from "react";
 import { Handle, Position, useReactFlow } from "@xyflow/react";
 import { useProjects } from "../../store/projectStore";
@@ -32,8 +33,8 @@ export function ListNode({ id, data }) {
           }
         });
       } catch (err) {
-        console.error("Erreur lors de la sauvegarde du composant:", err);
-      }
+      emitAppError(err);
+    }
     },
     [id, data, setNodes]
   );
