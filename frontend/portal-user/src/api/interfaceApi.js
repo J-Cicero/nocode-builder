@@ -1,4 +1,4 @@
-import { client } from './client';
+import { client } from './client.js';
 
 export const INTERFACE_PATHS = {
   byProject: (projectId) => `/interface/${projectId}`,

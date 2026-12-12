@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/layout/Navbar";
 import ProjectCard from "../components/dashboard/ProjectCard";
-import NewProjectModal from "../components/dashboard/NewProjectModal";
+import NewProjectModal, { getIncompleteProjects } from "../components/dashboard/NewProjectModal";
 import Button from "../components/common/Button";
 import { useProjects } from "../store/projectStore";
 import { useAuth } from "../store/authStore";
@@ -18,6 +18,8 @@ export default function DashboardPage() {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [retryProject, setRetryProject] = useState(null);
+  const incompleteMap = getIncompleteProjects();
 
   const greeting = useMemo(() => {
     const hour = new Date().getHours();
@@ -154,21 +156,47 @@ export default function DashboardPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredProjects.map((project) => (
-              <ProjectCard
-                key={project.tracking_id}
-                project={project}
-                onDelete={(id) => deleteProject(id)}
-              />
-            ))}
+            {filteredProjects.map((project) => {
+              const incompleteInfo = incompleteMap[project.tracking_id];
+              return (
+                <div key={project.tracking_id} className="space-y-2">
+                  <ProjectCard
+                    project={project}
+                    onDelete={(id) => deleteProject(id)}
+                  />
+                  {incompleteInfo && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-amber-800">Génération non terminée</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRetryProject({
+                            tracking_id: project.tracking_id,
+                            name: project.name,
+                            description: incompleteInfo.description || project.description || "",
+                          });
+                          setIsModalOpen(true);
+                        }}
+                        className="px-3 py-1 rounded-lg bg-[#C4622D] text-white font-bold"
+                      >
+                        Réessayer
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </main>
 
       <NewProjectModal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        onCreate={handleCreate}
+        retryProject={retryProject}
+        onClose={() => {
+          setIsModalOpen(false);
+          setRetryProject(null);
+        }}
       />
     </div>
   );

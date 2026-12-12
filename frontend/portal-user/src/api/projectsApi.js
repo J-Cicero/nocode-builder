@@ -1,4 +1,4 @@
-import { client } from './client';
+import { client } from './client.js';
 
 export const PROJECTS_PATHS = {
   list: '/projects/',
@@ -11,7 +11,7 @@ export const projectsApi = {
   getAll: (opts = {}) =>
     client.get(PROJECTS_PATHS.list, {
       ...opts,
-      validateData: (d) => Array.isArray(d),
+      validateData: (d) => Array.isArray(d) || Boolean(d && typeof d === 'object' && Array.isArray(d.projects)),
     }),
 
   getById: (trackingId, opts = {}) =>

@@ -43,7 +43,9 @@ describe('Lot 10c/d/e — Parcours de routes, erreurs UI, concurrence et XSS', (
       timeoutMs: 2000,
       fetchImpl: vi.fn().mockImplementation(async (url) => {
         if (url.includes('/projects/')) return jsonRes(200, []);
-        if (url.includes('/templates')) return jsonRes(200, []);
+        if (url.includes('/templates')) {
+          return jsonRes(200, [{ id: 'e-commerce', name: 'E-commerce', description: 'Boutique', tables_count: 3, pages_count: 3, section_types: ['hero'] }]);
+        }
         if (url.includes('/ai/models')) return jsonRes(200, []);
         if (url.includes('/schema/')) return jsonRes(200, { tables: [], relations: [] });
         if (url.includes('/interface/')) return jsonRes(200, { pages: [] });
@@ -141,6 +143,9 @@ describe('Lot 10c/d/e — Parcours de routes, erreurs UI, concurrence et XSS', (
     configureClient({
       fetchImpl: vi.fn().mockImplementation(async (url, opts) => {
         if (opts?.method === 'POST' && url.includes('/projects/')) return postSpy();
+        if (url.includes('/templates')) {
+          return jsonRes(200, [{ id: 'e-commerce', name: 'E-commerce', description: 'Boutique', tables_count: 3, pages_count: 3, section_types: ['hero'] }]);
+        }
         if (url.includes('/projects/')) {
           return jsonRes(200, [{ tracking_id: 'p-xss', name: xssName, status: 'draft', description: 'desc' }]);
         }
@@ -155,9 +160,9 @@ describe('Lot 10c/d/e — Parcours de routes, erreurs UI, concurrence et XSS', (
 
     // Open NewProjectModal and try 300-char name
     await user.click(screen.getByRole('button', { name: /Nouveau Projet/i }));
-    const input = screen.getByPlaceholderText(/Ma Super App/i);
+    const input = await screen.findByLabelText(/Nom du projet/i);
     await user.type(input, 'A'.repeat(300));
-    await user.click(screen.getByRole('button', { name: /Créer le Projet/i }));
+    await user.click(screen.getByRole('button', { name: /Créer depuis ce modèle/i }));
     expect(await screen.findByText(/ne doit pas dépasser 200 caractères/i)).toBeInTheDocument();
     expect(postSpy).not.toHaveBeenCalled();
   });

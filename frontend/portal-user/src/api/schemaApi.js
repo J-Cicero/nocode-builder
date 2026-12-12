@@ -1,4 +1,4 @@
-import { client } from './client';
+import { client } from './client.js';
 
 export const SCHEMA_PATHS = {
   schema: (projectId) => `/schema/projects/${projectId}`,

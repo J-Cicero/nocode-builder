@@ -1,4 +1,4 @@
-import { client } from './client';
+import { client } from './client.js';
 
 export const AI_PATHS = {
   chat: (projectId) => `/ai/projects/${projectId}/chat`,

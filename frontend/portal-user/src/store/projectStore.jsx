@@ -29,7 +29,7 @@ export function ProjectProvider({ children }) {
       try {
         const { data } = await projectsApi.getAll({ signal });
         if (reqId !== reqIdRef.current) return;
-        const arr = Array.isArray(data) ? data : [];
+        const arr = Array.isArray(data) ? data : (Array.isArray(data?.projects) ? data.projects : []);
         setProjects(arr.map((p) => ({ ...p, tracking_id: p.tracking_id || p.uuid })));
       } catch (err) {
         if (reqId !== reqIdRef.current || err?.code === "ABORTED") return;

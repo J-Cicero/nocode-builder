@@ -4,14 +4,20 @@ import {
   ChevronDown, Lock, Check, Zap, ArrowRight
 } from 'lucide-react';
 import aiApi from '../../api/aiApi';
+import schemaApi from '../../api/schemaApi';
+import interfaceApi from '../../api/interfaceApi';
 import { formatApiError } from '../../api/client';
 import { useParams } from 'react-router-dom';
 import { useToast } from '../../context/ToastContext';
+import RegenerateConfirmModal from './RegenerateConfirmModal';
 
 export default function EnoCGuide() {
   const { projectId } = useParams();
   const toast = useToast();
   const [isOpen, setIsOpen] = useState(false);
+  const [pendingRegenDesc, setPendingRegenDesc] = useState(null);
+  const [regenCounts, setRegenCounts] = useState({ tables: 0, pages: 0, sections: 0 });
+  const [regenLoading, setRegenLoading] = useState(false);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -131,9 +137,55 @@ export default function EnoCGuide() {
       window.dispatchEvent(new CustomEvent('enoc:refresh-editor'));
     } catch (err) {
       clearInterval(interval);
-      setMessages(prev => prev.map(m => m.id === loadingId ? { ...m, content: '❌ Une erreur est survenue lors de la génération.' } : m));
+      if (err?.code === 'PROJECT_NOT_EMPTY') {
+        let tables = 0;
+        let pages = 0;
+        let sections = 0;
+        try {
+          const { data: sch } = await schemaApi.getSchema(projectId);
+          tables = Array.isArray(sch?.tables) ? sch.tables.length : 0;
+        } catch {
+          tables = 0;
+        }
+        try {
+          const { data: iface } = await interfaceApi.getInterface(projectId);
+          const pList = Array.isArray(iface?.pages) ? iface.pages : [];
+          pages = pList.length;
+          sections = pList.reduce((acc, p) => acc + (Array.isArray(p.sections) ? p.sections.length : 0), 0);
+        } catch {
+          pages = 0;
+          sections = 0;
+        }
+        setRegenCounts({ tables, pages, sections });
+        setPendingRegenDesc(description);
+        setMessages(prev => prev.map(m => m.id === loadingId ? { ...m, content: '⚠️ Ce projet contient déjà du contenu. Confirmation requise pour remplacer.' } : m));
+      } else {
+        const msg = formatApiError(err);
+        toast.error(msg);
+        setMessages(prev => prev.map(m => m.id === loadingId ? { ...m, content: `❌ ${msg}` } : m));
+      }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleConfirmRegen = async () => {
+    if (!pendingRegenDesc || regenLoading) return;
+    setRegenLoading(true);
+    try {
+      await aiApi.generateApp(
+        projectId,
+        { description: pendingRegenDesc, model_id: selectedModelId },
+        { replace: true }
+      );
+      setPendingRegenDesc(null);
+      toast.success('Application regénérée avec succès.');
+      window.dispatchEvent(new CustomEvent('enoc:refresh-editor'));
+    } catch (err) {
+      toast.error(formatApiError(err));
+      window.dispatchEvent(new CustomEvent('enoc:refresh-editor'));
+    } finally {
+      setRegenLoading(false);
     }
   };
 
@@ -185,8 +237,9 @@ export default function EnoCGuide() {
         window.dispatchEvent(new CustomEvent('enoc:refresh-editor'));
       }
     } catch (err) {
-      console.error(err);
-      setMessages(prev => [...prev, { role: 'assistant', content: "Désolé, j'ai rencontré un problème pour effectuer cette action." }]);
+      const msg = formatApiError(err);
+      toast.error(msg);
+      setMessages(prev => [...prev, { role: 'assistant', content: `❌ ${msg}` }]);
       setGenerationMode(null);
     } finally {
       setLoading(false);
@@ -632,6 +685,14 @@ export default function EnoCGuide() {
           </p>
         </div>
       </div>
+
+      <RegenerateConfirmModal
+        isOpen={Boolean(pendingRegenDesc)}
+        onClose={() => setPendingRegenDesc(null)}
+        onConfirm={handleConfirmRegen}
+        counts={regenCounts}
+        loading={regenLoading}
+      />
     </>
   );
 }

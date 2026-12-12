@@ -1,4 +1,4 @@
-import { client } from './client';
+import { client } from './client.js';
 
 export const GENERATOR_PATHS = {
   byProject: (projectId) => `/generator/${projectId}`,
@@ -18,7 +18,7 @@ export const generatorApi = {
   list: (projectId, opts = {}) =>
     client.get(GENERATOR_PATHS.byProject(projectId), {
       ...opts,
-      validateData: (d) => Array.isArray(d),
+      validateData: (d) => Array.isArray(d) || Boolean(d && typeof d === 'object' && Array.isArray(d.generations)),
     }),
 
   getById: (trackingId, opts = {}) =>

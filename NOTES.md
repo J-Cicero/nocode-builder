@@ -191,3 +191,16 @@ Les points suivants ont été constatés lors de l'audit et consignés ici **san
 6. **Session expirée** : se reconnecter, corrompre `platform.access_token` dans `localStorage`, recharger une page protégée → toast « Session expirée » et redirection `/login?next=...`.
 7. **Coupure serveur** : couper `svc-nocode-core`, recharger le tableau de bord → message lisible + bouton « Réessayer ».
 8. **Route inconnue** : visiter `/inexistant` → page `NotFoundPage` avec lien retour vers `/`.
+
+## Lot 11 — Fonctionnalités de `portal-user` : modèles, prompt, régénération sûre et export
+
+- **Test navigateur Playwright (`e`)** : `SKIP` (Playwright non installé sur cet hôte) ; remplacé par la checklist manuelle ci-dessous + intégration réelle sous Node (`tests/acceptance/lot11_integration.mjs`, >= 40 appels HTTP réels contre la pile).
+- **Pagination serveur des projets (Constat 0.2)** : `GET /api/projects/` dans `svc-nocode-core` renvoie la liste complète sans pagination serveur (aucun changement backend autorisé dans le Lot 11).
+
+### Checklist de vérification manuelle en navigateur réel (Lot 11 — étape e)
+
+1. Démarrer la pile backend (`svc-iam`, `svc-nocode-core`, `svc-api-gateway`) et `portal-user` (`cd frontend/portal-user && npm ci && npm start`).
+2. **Création à partir d'un modèle** : sur `/app/dashboard`, cliquer « Nouveau Projet » → onglet « À partir d'un modèle » → vérifier les 3 modèles chargés depuis le serveur (nom, tables, pages) → saisir un nom → « Créer depuis ce modèle » → vérifier l'ouverture immédiate dans l'éditeur.
+3. **Création par description IA** : cliquer « Nouveau Projet » → onglet « Décrire mon application » → vérifier le compteur `X / 4 000`, l'état de chargement « Cela peut prendre une minute » et le bouton « Annuler » ; après annulation, vérifier l'état « Génération non terminée » + bouton « Réessayer » sur le tableau de bord.
+4. **Régénération sûre** : dans l'éditeur, cliquer « Regénérer avec l'IA » → vérifier la boîte de dialogue (comptes exacts tables/pages/sections, bouton « Remplacer » désactivé tant que la case n'est pas cochée, fermeture par `Échap`, focus restitué). Cocher et confirmer → vérifier le rechargement de l'éditeur.
+5. **Export & Aperçu** : cliquer « Télécharger le projet » → vérifier le panneau d'avertissements (`workflows`, sections mobiles), le téléchargement du ZIP nettoyé, puis cliquer « Voir l'aperçu » → vérifier l'ouverture dans un nouvel onglet (`rel="noopener noreferrer"`) et le bouton « Copier le lien » (aucune option Vercel).

@@ -1,4 +1,4 @@
-import { client, setTokens, clearTokens } from './client';
+import { client, setTokens, clearTokens } from './client.js';
 
 export const AUTH_PATHS = {
   login: '/auth/login',
