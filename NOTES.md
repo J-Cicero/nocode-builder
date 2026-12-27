@@ -204,3 +204,16 @@ Les points suivants ont été constatés lors de l'audit et consignés ici **san
 3. **Création par description IA** : cliquer « Nouveau Projet » → onglet « Décrire mon application » → vérifier le compteur `X / 4 000`, l'état de chargement « Cela peut prendre une minute » et le bouton « Annuler » ; après annulation, vérifier l'état « Génération non terminée » + bouton « Réessayer » sur le tableau de bord.
 4. **Régénération sûre** : dans l'éditeur, cliquer « Regénérer avec l'IA » → vérifier la boîte de dialogue (comptes exacts tables/pages/sections, bouton « Remplacer » désactivé tant que la case n'est pas cochée, fermeture par `Échap`, focus restitué). Cocher et confirmer → vérifier le rechargement de l'éditeur.
 5. **Export & Aperçu** : cliquer « Télécharger le projet » → vérifier le panneau d'avertissements (`workflows`, sections mobiles), le téléchargement du ZIP nettoyé, puis cliquer « Voir l'aperçu » → vérifier l'ouverture dans un nouvel onglet (`rel="noopener noreferrer"`) et le bouton « Copier le lien » (aucune option Vercel).
+
+## Lot 12 — Recette navigateur automatisée (`tests/e2e/`) et protocole de correction
+
+- **Dépendances Playwright exactes retenues dans `tests/e2e/package.json`** (vérifiées via `npm view <pkg> time --json`, publiées depuis au moins 14 jours avant le 12/12/2026) :
+  - `@playwright/test`: `1.65.1` (`2026-11-13T21:12:37.610Z`)
+  - `@axe-core/playwright`: `4.14.1` (`2026-11-24T15:59:38.852Z`)
+  - Navigateur installé sur l'hôte (jamais dans Docker) : Chromium `159.0.8154.6` (`chromium-1255` + `chromium_headless_shell-1255`).
+- **Outils de recette** :
+  - `bash tests/acceptance/recette_start.sh` démarre la pile complète + `fake-ai` + `portal-user` en prévisualisation statique avec proxy same-origin (`tests/acceptance/portal_proxy.py`), crée 2 comptes aléatoires et échoue si une session est déjà active.
+  - `bash tests/acceptance/recette_stop.sh` arrête processus/bases/fichiers temporaires de manière idempotente (y compris après arrêt brutal).
+  - Override Docker dédié : `infra/docker-compose.recette.yml`.
+- **Documents livrés** : `docs/RECETTE_MANUELLE.md` (42 points `R01`–`R42`), `docs/BUGS.md` (`BUG-01` à `BUG-04`), `docs/PROTOCOLE_CORRECTION.md` (cycle obligatoire en 6 étapes).
+- **Artéfacts d'échec et rapports E2E** : `tests/acceptance/out/e2e/` (ignoré par `.gitignore`).

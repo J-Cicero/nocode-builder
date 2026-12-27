@@ -1,0 +1,28 @@
+# Override Docker Compose dédié à la recette (Lot 12 — jamais utilisé en production).
+services:
+  fake-ai:
+    image: python:3.12-slim
+    working_dir: /app
+    volumes:
+      - ../tests/acceptance:/app:ro
+    command: ["python", "fake_ai.py", "--host", "0.0.0.0", "--port", "8090"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+  svc-iam:
+    environment:
+      ACCESS_TOKEN_EXPIRE_MINUTES: "${ACCESS_TOKEN_EXPIRE_MINUTES:-15}"
+
+  svc-nocode-core:
+    depends_on:
+      fake-ai:
+        condition: service_healthy
+    environment:
+      AI_PROVIDER: "openai"
+      AI_MODEL: "fake-recette-model"
+      AI_BASE_URL: "http://fake-ai:8090/v1"
+      AI_API_KEY: "${AI_API_KEY:-fake-key-recette-lot12}"
+      AI_TIMEOUT_SECONDS: "${AI_TIMEOUT_SECONDS:-15}"

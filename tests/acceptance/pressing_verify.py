@@ -230,7 +230,17 @@ def _ensure_exported_venv(requirements_path: Path) -> Path:
     py = cache_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     stamp = cache_dir / ".req_installed"
     req_txt = requirements_path.read_text(encoding="utf-8")
-    if not py.exists() or not stamp.exists() or stamp.read_text(encoding="utf-8") != req_txt:
+    healthy = (
+        py.exists()
+        and stamp.exists()
+        and stamp.read_text(encoding="utf-8") == req_txt
+        and subprocess.run(
+            [str(py), "-c", "import uvicorn.__main__, fastapi, sqlalchemy, psycopg2"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode == 0
+    )
+    if not healthy:
         if cache_dir.exists():
             shutil.rmtree(cache_dir, ignore_errors=True)
         subprocess.run([str(VENV_PY), "-m", "venv", str(cache_dir)], check=True)
